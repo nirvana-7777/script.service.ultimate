@@ -785,6 +785,65 @@ class PersonData:
         return result
 
 
+class MediaKind:
+    """
+    Kind of a :class:`MediaTrack`. Plain lowercase strings (same pattern as
+    :class:`EPGCategory`) so they serialise unchanged to JSON.
+    """
+
+    VIDEO = "video"
+    AUDIO = "audio"
+    SUBTITLE = "subtitle"
+
+    ALL = frozenset({VIDEO, AUDIO, SUBTITLE})
+
+    @classmethod
+    def is_valid(cls, value: Optional[str]) -> bool:
+        """True for any known kind. ``None`` is NOT valid (kind is required)."""
+        return value in cls.ALL
+
+
+@dataclass(frozen=True)
+class MediaTrack:
+    """
+    A single audio/video/subtitle track or rendition as declared by the
+    provider (e.g. one entry of ThePlatform's ``media[]``).
+
+    Describes tracks only - it does not resolve playable streams, manifests
+    or DRM. Values are kept as the provider sends them (e.g. language codes
+    are NOT normalised).
+    """
+
+    kind: str  # one of MediaKind
+    language: Optional[str] = None  # raw provider code, e.g. "de", "deu"
+    codec: Optional[str] = None  # e.g. "ac3", "aac", "h264", "hevc"
+    channels: Optional[int] = None  # audio only, e.g. 2, 6
+    aspect_ratio: Optional[str] = None  # video only, e.g. "16:9"
+    color: Optional[str] = None  # video only, e.g. "color", "blackandwhite"
+    is_default: Optional[bool] = None
+    is_accessible: Optional[bool] = None  # e.g. audio description / SDH
+
+    def __post_init__(self) -> None:
+        if not MediaKind.is_valid(self.kind):
+            raise ValueError(
+                f"kind must be one of {sorted(MediaKind.ALL)}, got {self.kind!r}"
+            )
+        if self.channels is not None and self.channels < 1:
+            raise ValueError(f"channels must be >= 1, got {self.channels!r}")
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serialise to a plain dict, omitting None values (False is kept)."""
+        result: Dict[str, Any] = {}
+        for name in (
+            "kind", "language", "codec", "channels",
+            "aspect_ratio", "color", "is_default", "is_accessible",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                result[name] = value
+        return result
+
+
 @dataclass(frozen=True)
 class EPGProgramDetails:
     """
@@ -856,6 +915,19 @@ class EPGProgramDetails:
     # NEW: audio / subtitle languages declared by the provider.
     audio_languages: Optional[List[str]] = None
     subtitle_languages: Optional[List[str]] = None
+
+    # --- A/V technical attributes (flat, programme-level summary) ---
+    # Enrichment only: not part of EPGContent / EPGEntry (Kodi's PVREPGTag
+    # has no slots for them). Values are provider-raw (no normalisation).
+    video_aspect_ratio: Optional[str] = None  # e.g. "16:9"
+    video_color: Optional[str] = None  # e.g. "color", "blackandwhite"
+    audio_codec: Optional[str] = None  # first/primary, e.g. "ac3"
+    audio_channels: Optional[int] = None  # e.g. 2, 6
+
+    # Per-track detail, when the provider supplies it (e.g. media[]).
+    # None when the provider only gives the flat summary above.
+    tracks: Optional[List[MediaTrack]] = None
+
     release_date: Optional[int] = None
     duration: Optional[int] = None
 
@@ -896,6 +968,10 @@ class EPGProgramDetails:
                 f"category must be None or one of {sorted(EPGCategory.ALL)}, "
                 f"got {self.category!r}"
             )
+        if self.audio_channels is not None and self.audio_channels < 1:
+            raise ValueError(
+                f"audio_channels must be >= 1, got {self.audio_channels!r}"
+            )
 
     def to_dict(self) -> dict:
         """Serialise to a plain dict, omitting None values."""
@@ -909,6 +985,7 @@ class EPGProgramDetails:
             "series_id",
             "genres", "category", "parental_rating", "parental_rating_code",
             "is_adult", "audio_languages", "subtitle_languages",
+            "video_aspect_ratio", "video_color", "audio_codec", "audio_channels",
             "release_date", "duration",
             "season_number", "episode_number",
             "country_of_origin", "trailer",
@@ -929,6 +1006,9 @@ class EPGProgramDetails:
             value = getattr(self, field)
             if value is not None:
                 result[field] = [person.to_dict() for person in value]
+
+        if self.tracks is not None:
+            result["tracks"] = [track.to_dict() for track in self.tracks]
 
         return result
 
@@ -1324,6 +1404,8 @@ __all__ = [
     "EPGProgramDetails",
     "EPGContent",
     "PersonData",
+    "MediaKind",
+    "MediaTrack",
     "PVREPGTag",  # Legacy alias
     # Functions
     "merge_content",

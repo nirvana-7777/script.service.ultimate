@@ -831,6 +831,43 @@ class Magenta2EpgManager:
             return cleaned or None
         return None
 
+    @staticmethod
+    def _parse_av_attributes(raw: Dict[str, Any]) -> Dict[str, Any]:
+        """Map ThePlatform A/V attributes onto EPGProgramDetails fields.
+
+        Sources: ``dt$avAttributes`` (dict of strings) and
+        ``dt$audioCompression`` (list, occasionally a plain string).
+        Values are kept raw; anything missing or malformed becomes None so
+        a bad feed value can never break the entry.
+        """
+        av = raw.get("dt$avAttributes")
+        if not isinstance(av, dict):
+            av = {}
+
+        def _text(value: Any) -> Optional[str]:
+            return value.strip() or None if isinstance(value, str) else None
+
+        channels: Optional[int] = None
+        try:
+            n = int(av.get("audio-NumOfChannels"))
+            channels = n if n >= 1 else None
+        except (TypeError, ValueError):
+            pass
+
+        compression = raw.get("dt$audioCompression")
+        if isinstance(compression, str):
+            compression = [compression]
+        codec = next(
+            (c for c in map(_text, compression or []) if c), None
+        ) if isinstance(compression, list) else None
+
+        return {
+            "video_aspect_ratio": _text(av.get("video-AspectRatio")),
+            "video_color": _text(av.get("video-Color")),
+            "audio_codec": codec,
+            "audio_channels": channels,
+        }
+
     def _parse_item_to_entry(
             self,
             item: Dict[str, Any],
@@ -1172,6 +1209,7 @@ class Magenta2EpgManager:
             is_adult=is_adult,
             audio_languages=audio_languages,
             subtitle_languages=subtitle_languages,
+            **self._parse_av_attributes(raw),
             series_id=series_id,
             country_of_origin=country_of_origin,
             duration=duration,
