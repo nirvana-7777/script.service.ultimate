@@ -8,6 +8,10 @@ Browsing API hierarchy
 -----------------------
     StructuredGrid/{VOD_FLEX_ID_HOME}                              → top-level lanes
     UnstructuredGrid/{flex_id}                                     → paginated lane items
+    StructuredGrid/{id}/UnstructuredGridLane/{flex_id}             → lane items via laneContentLink
+                                                                     (e.g. the "GENRE" lane)
+    Teaser item (details.href → StructuredGrid/{id})               → grid:<id> node, whose children
+                                                                     are the lanes of that grid
     VodDetails/{VOD_FLEX_ID_DETAILS}/{gn_id}                      → series / movie / episode detail
     VodDetails/{VOD_FLEX_ID_DETAILS}/GN_SEASON_{id}_DE_{n}        → season detail
 
@@ -59,11 +63,13 @@ Public interface
         -> Dict with keys: entries, next_cursor, total
 """
 
+import re
 import time
 import uuid as _uuid_mod
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Union
+from urllib.parse import parse_qs, urlparse, urlunparse
 from ...base.utils.logger import logger
 
 from ...base.models.vod import VodCategory, VodItem
@@ -101,7 +107,17 @@ _QUALITY_MAP: Dict[str, Quality] = {
 # the actual rental window.
 _DEFAULT_RENTAL_HOURS = 48
 
-_NON_VOD_TILE_TYPES = frozenset({"Broadcast", "Teaser", "WhatsHotTeaser"})
+# Item types that are never browsable VOD content.  Note: "Teaser" is NOT in
+# this set -- a Teaser whose details.href points at a StructuredGrid is a
+# navigation tile (e.g. the genre entries of the GENRE lane) and is mapped to
+# a grid: node by _map_grid_teaser().  Teasers without such a href (pure
+# promo tiles) are still dropped there.
+_NON_VOD_TILE_TYPES = frozenset({"Broadcast", "WhatsHotTeaser"})
+
+# Path of a grid-navigation href, e.g. ".../StructuredGrid/472187".  Anchored
+# on the path end so lane URLs (".../StructuredGrid/237326/UnstructuredGridLane/476380")
+# do not match.
+_GRID_PATH_RE = re.compile(r"/StructuredGrid/(\d+)/?$")
 
 
 def _map_quality(api_quality: Optional[str]) -> Optional[Quality]:
@@ -284,6 +300,7 @@ class VodManager:
         the caller.  Dispatch is by prefix:
 
             ""              → VOD home (top-level lanes)
+            "grid:<id>"     → StructuredGrid reached via a Teaser (its lanes)
             "lane:<id>"     → UnstructuredGrid lane (via registry)
             "series:<id>"   → GN_SERIES_… seasons
             "season:<id>"   → GN_SEASON_… episodes
@@ -336,6 +353,10 @@ class VodManager:
             lanes = self._fetch_home_lanes(params)
             return {"entries": lanes, "next_cursor": None, "total": None}
 
+        # ── Grid (StructuredGrid reached via a Teaser, e.g. a genre page) ─
+        if content_id.startswith("grid:"):
+            return self._fetch_grid_lanes(content_id, params)
+
         # ── Lane (UnstructuredGrid) ──────────────────────────────────────
         if content_id.startswith("lane:"):
             node = self._node_registry.get(content_id)
@@ -346,7 +367,14 @@ class VodManager:
                     fetch_url=node["fetch_url"],
                     extra_params=node["extra_params"],
                 )
-            # Fallback: extract bare id and construct URL
+            # Fallback: extract bare id and construct URL.  This only works for
+            # lanes that live under /UnstructuredGrid/<id>; lanes served via
+            # laneContentLink (/StructuredGrid/<grid>/UnstructuredGridLane/<id>,
+            # e.g. GENRE) need the registry entry and would 404 here.
+            logger.warning(
+                f"{self._provider}: lane {content_id!r} not in node registry "
+                f"(restart or stale client id?); falling back to /UnstructuredGrid/"
+            )
             bare = content_id[len("lane:"):]
             return self._fetch_lane_items(
                 content_id, params,
@@ -751,6 +779,100 @@ class VodManager:
     # Private helpers – StructuredGrid (home)
     # =========================================================================
 
+    def _load_structured_grid(self, url: str, params: Dict) -> Optional[Dict]:
+        """
+        Fetch *url* and return the parsed StructuredGrid, following one
+        API-level ``redirect`` response.  Returns None on any failure or when
+        the final $type is not ``structuredgrid``.
+        """
+        data = self._get(url, params)
+        if data and data.get("$type") == "redirect":
+            redirect_url = data.get("redirectUrl")
+            data = self._get(redirect_url, params) if redirect_url else None
+        if not data or data.get("$type") != "structuredgrid":
+            return None
+        return data
+
+    def _lanes_from_structured_grid(
+            self,
+            data: Dict,
+            seen_flex_ids: set,
+            source: str = "",
+    ) -> List[VodCategory]:
+        """
+        Turn the ``content.lanes`` of a StructuredGrid response into
+        VodCategory nodes (``lane:<flexId>``), registering each lane's fetch URL.
+
+        Shared by the VOD home (several personal-bar grids, deduplicated via
+        *seen_flex_ids*) and by grid: nodes (genre pages etc.).
+        """
+        categories: List[VodCategory] = []
+        lanes = (data.get("content") or {}).get("lanes", [])
+        logger.debug(f"{self._provider}: Processing {len(lanes)} lanes from '{source}'")
+
+        for lane in lanes:
+            lane_type = lane.get("type", "")
+            lane_title = (lane.get("title") or "").strip()
+            flex_id = lane.get("flexId", "")
+
+            # Skip external partner lanes (e.g. action == "ChannelTuneOpenApp")
+            show_all = lane.get("showAllUrl", {})
+            action = show_all.get("action", "") if isinstance(show_all, dict) else ""
+            if action == "ChannelTuneOpenApp":
+                logger.debug(f"{self._provider}: Skipping external partner lane '{lane_title}'")
+                continue
+
+            # Skip non-VOD lane types (Special, ContinueWatching, etc.)
+            # StageLane is a special case - it's an UnstructuredGrid that displays
+            # as a hero/stage carousel, but still contains VOD content.
+            if lane_type not in ("UnstructuredGrid", "StageLane"):
+                logger.debug(
+                    f"{self._provider}: Skipping non-VOD lane type '{lane_type}': '{lane_title}'"
+                )
+                continue
+
+            if not flex_id or not lane_title:
+                continue
+
+            # Deduplicate by flex_id (same lane may appear in both grids)
+            if flex_id in seen_flex_ids:
+                logger.debug(f"{self._provider}: Skipping duplicate lane '{lane_title}' (flex_id={flex_id})")
+                continue
+            seen_flex_ids.add(flex_id)
+
+            show_all_href = (lane.get("showAllUrl") or {}).get("href") or None
+            lane_content_href = (lane.get("laneContentLink") or {}).get("href") or None
+
+            # Best fetch URL: showAllUrl is the paginated full grid (preferred);
+            # laneContentLink is the inline preview but always carries portal params.
+            # Navigation lanes such as GENRE have only laneContentLink, whose path is
+            # .../StructuredGrid/<grid>/UnstructuredGridLane/<id> -- it must be used
+            # verbatim, it cannot be rebuilt from the flex id.
+            best_fetch_url = show_all_href or lane_content_href or None
+
+            # Opaque content_id: "lane:<numeric_flex_id>" — router-safe, no slashes.
+            # The full fetch context lives in the registry, not in the ID.
+            opaque_id = f"lane:{flex_id}"
+            if best_fetch_url:
+                self._register_node(opaque_id, best_fetch_url)
+
+            logger.debug(
+                f"{self._provider}: Lane '{lane_title}' → content_id={opaque_id!r} "
+                f"fetch_url={best_fetch_url!r}"
+            )
+
+            categories.append(
+                VodCategory(
+                    name=lane_title,
+                    content_id=opaque_id,
+                    provider=self._provider,
+                    child_count=lane.get("totalCount"),
+                    details_url=show_all_href,
+                    fetch_url=best_fetch_url,
+                )
+            )
+        return categories
+
     def _fetch_home_lanes(self, params: Dict) -> List[VodCategory]:
         """
         Fetch VOD lanes from ALL discovered personal bar tiles.
@@ -770,19 +892,9 @@ class VodManager:
         theme_parsed = False
 
         for title, url in tile_urls.items():
-            # Fetch the StructuredGrid (follow redirect if needed)
-            data = self._get(url, params)
+            data = self._load_structured_grid(url, params)
             if not data:
                 logger.warning(f"{self._provider}: Failed to fetch StructuredGrid for '{title}' from {url}")
-                continue
-
-            # Handle redirect if necessary
-            if data.get("$type") == "redirect":
-                redirect_url = data.get("redirectUrl")
-                if redirect_url:
-                    data = self._get(redirect_url, params)
-
-            if not data or data.get("$type") != "structuredgrid":
                 continue
 
             # Parse theme strings only once
@@ -790,74 +902,78 @@ class VodManager:
                 self._parse_theme_strings(data)
                 theme_parsed = True
 
-            # Extract lanes
-            lanes = data.get("content", {}).get("lanes", [])
-            logger.debug(f"{self._provider}: Processing {len(lanes)} lanes from tile '{title}'")
-
-            for lane in lanes:
-                lane_type = lane.get("type", "")
-                lane_title = lane.get("title", "").strip()
-                flex_id = lane.get("flexId", "")
-
-                # Skip external partner lanes (e.g. action == "ChannelTuneOpenApp")
-                show_all = lane.get("showAllUrl", {})
-                action = show_all.get("action", "") if isinstance(show_all, dict) else ""
-                if action == "ChannelTuneOpenApp":
-                    logger.debug(f"{self._provider}: Skipping external partner lane '{lane_title}'")
-                    continue
-
-                # Skip non-VOD lane types (Special, ContinueWatching, etc.)
-                # StageLane is a special case - it's an UnstructuredGrid that displays
-                # as a hero/stage carousel, but still contains VOD content.
-                if lane_type not in ("UnstructuredGrid", "StageLane"):
-                    logger.debug(
-                        f"{self._provider}: Skipping non-VOD lane type '{lane_type}': '{lane_title}'"
-                    )
-                    continue
-
-                if not flex_id or not lane_title:
-                    continue
-
-                # Deduplicate by flex_id (same lane may appear in both grids)
-                if flex_id in seen_flex_ids:
-                    logger.debug(f"{self._provider}: Skipping duplicate lane '{lane_title}' (flex_id={flex_id})")
-                    continue
-                seen_flex_ids.add(flex_id)
-
-                show_all_href = (lane.get("showAllUrl") or {}).get("href") or None
-                lane_content_href = (lane.get("laneContentLink") or {}).get("href") or None
-
-                # Best fetch URL: showAllUrl is the paginated full grid (preferred);
-                # laneContentLink is the inline preview but always carries portal params.
-                best_fetch_url = show_all_href or lane_content_href or None
-
-                # Opaque content_id: "lane:<numeric_flex_id>" — router-safe, no slashes.
-                # The full fetch context lives in the registry, not in the ID.
-                opaque_id = f"lane:{flex_id}"
-                if best_fetch_url:
-                    self._register_node(opaque_id, best_fetch_url)
-
-                logger.debug(
-                    f"{self._provider}: Lane '{lane_title}' → content_id={opaque_id!r} "
-                    f"fetch_url={best_fetch_url!r}"
-                )
-
-                categories.append(
-                    VodCategory(
-                        name=lane_title,
-                        content_id=opaque_id,
-                        provider=self._provider,
-                        child_count=lane.get("totalCount"),
-                        details_url=show_all_href,
-                        fetch_url=best_fetch_url,
-                    )
-                )
+            categories.extend(self._lanes_from_structured_grid(data, seen_flex_ids, source=title))
 
         logger.info(
             f"{self._provider}: VOD root initialized with {len(categories)} lanes "
             f"(from {len(tile_urls)} tile(s))"
         )
         return categories
+
+    def _fetch_grid_lanes(self, content_id: str, params: Dict) -> Dict:
+        """
+        Children of a ``grid:<id>`` node: the lanes of that StructuredGrid.
+
+        The href registered by _map_grid_teaser() is used verbatim (including
+        its whiteLabelId query).  If the registry has no entry (process restart,
+        stale client id) the grid is rebuilt as <base>/StructuredGrid/<id>, which
+        is the real path of these hrefs; whiteLabelId comes from the base params.
+        Never resolved through the WUMS url mapping table -- newer grids such as
+        the genre pages are not listed there.
+        """
+        bare = content_id[len("grid:"):]
+        node = self._node_registry.get(content_id)
+        full_url = node["fetch_url"] if node else f"{self._base_url()}/StructuredGrid/{bare}"
+        extra = node["extra_params"] if node else {}
+
+        parsed = urlparse(full_url)
+        url = urlunparse(parsed._replace(query=""))
+        grid_params = dict(params)
+        grid_params.update({k: v[0] for k, v in parse_qs(parsed.query).items()})
+        grid_params.update(extra)
+
+        data = self._load_structured_grid(url, grid_params)
+        if not data:
+            logger.warning(f"{self._provider}: Failed to load StructuredGrid {content_id!r} from {url}")
+            return {"entries": [], "next_cursor": None, "total": None}
+
+        self._parse_theme_strings(data)
+        lanes = self._lanes_from_structured_grid(data, set(), source=content_id)
+        return {"entries": lanes, "next_cursor": None, "total": None}
+
+    def _map_grid_teaser(self, item: Dict) -> Optional[VodCategory]:
+        """
+        Map a Teaser item (navigation tile) to a ``grid:<id>`` VodCategory.
+
+        Expected shape (GENRE lane)::
+
+            {"type": "Teaser", "id": 509980, "stageTitle": "Serien einfach streamen",
+             "details": {"href": ".../StructuredGrid/472187?whiteLabelId=megathek"}}
+
+        The Teaser's own ``id`` is NOT the target; the grid id comes from the
+        href.  Teasers without a StructuredGrid href are promo tiles -> None.
+        """
+        href = (item.get("details") or {}).get("href") or ""
+        match = _GRID_PATH_RE.search(urlparse(href).path) if href else None
+        if not match:
+            logger.debug(f"{self._provider}: Skipping Teaser without grid href: {item.get('stageTitle')!r}")
+            return None
+
+        title = (item.get("stageTitle") or item.get("title") or "").strip()
+        if not title:
+            return None
+
+        opaque_id = f"grid:{match.group(1)}"
+        self._register_node(opaque_id, href)
+        return VodCategory(
+            name=title,
+            content_id=opaque_id,
+            provider=self._provider,
+            logo_url=(item.get("image") or {}).get("href"),
+            description=item.get("description"),
+            details_url=href,
+            fetch_url=href,
+        )
 
     # =========================================================================
     # Private helpers – UnstructuredGrid (lane items)
@@ -966,10 +1082,16 @@ class VodManager:
         _fetch_single_episode, i.e. when the user actually opens the detail
         view or triggers playback.
         """
+        item_type: str = item.get("type", "")
+
+        # Teaser = navigation tile to another grid (id/title live in different
+        # fields than for assets), so it is handled before the id/title guard.
+        if item_type == "Teaser":
+            return self._map_grid_teaser(item)
+
         content_id: str = item.get("id", "")
         title: str = (item.get("title") or "").strip()
         vod_type: str = item.get("vodType", "")
-        item_type: str = item.get("type", "")
         image_url: Optional[str] = (item.get("image") or {}).get("href")
         description: Optional[str] = item.get("description")
         seasons_available: Optional[int] = item.get("seasonsAvailable")
