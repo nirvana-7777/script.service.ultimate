@@ -365,10 +365,17 @@ QUALITY_RANK: dict = {
 TVHUBS_BASE_URL = "https://tvhubs.t-online.de/v3/{client_model}"
 
 # Flex IDs for the VOD catalogue.
-# FLEX_ID_VOD_HOME is only used when personal-bar discovery fails (i.e. no
+# The VOD root is the StructuredGrid behind the "MagentaTV+" personal-bar tile.
+# It is discovered from the personal bar (by tile title, then by grid id);
+# VOD_FLEX_ID_MAGENTATV_PLUS is only the fallback when discovery fails (i.e. no
 # homeUrl was obtained from bootstrap/manifest).
+# VOD_FLEX_ID_HOME is the legacy pre-MagentaTV+ home grid and is no longer used
+# by VodManager; it is kept so external imports do not break.
 # FLEX_ID_VOD_DETAILS is stable across platforms — no discovery equivalent.
-VOD_FLEX_ID_HOME = "164035"      # StructuredGrid fallback for VOD home screen
+VOD_FLEX_ID_MAGENTATV_PLUS = "237326"   # StructuredGrid of the MagentaTV+ tile (VOD root)
+VOD_ROOT_TILE_TITLES = ("magentatv+",)  # normalised (whitespace removed, casefolded)
+VOD_WHITE_LABEL_DEFAULT = "megathek"    # whiteLabelId of the MagentaTV+ portal (fallback only)
+VOD_FLEX_ID_HOME = "164035"      # legacy StructuredGrid VOD home (unused)
 VOD_FLEX_ID_DETAILS = "202887"   # VodDetails flex ID
 VOD_FLEX_ID_PLAYER = "202889"    # VodPlayer flex ID
 

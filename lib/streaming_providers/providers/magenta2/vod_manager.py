@@ -6,7 +6,7 @@ Handles VOD catalogue browsing for the Magenta2 provider.
 
 Browsing API hierarchy
 -----------------------
-    StructuredGrid/{VOD_FLEX_ID_HOME}                              → top-level lanes
+    StructuredGrid/{VOD_FLEX_ID_MAGENTATV_PLUS}                    → VOD root: lanes of the MagentaTV+ tile
     UnstructuredGrid/{flex_id}                                     → paginated lane items
     StructuredGrid/{id}/UnstructuredGridLane/{flex_id}             → lane items via laneContentLink
                                                                      (e.g. the "GENRE" lane)
@@ -81,7 +81,9 @@ from .constants import (
     TVHUBS_BASE_URL,
     VOD_DEFAULT_PAGE_SIZE,
     VOD_FLEX_ID_DETAILS,
-    VOD_FLEX_ID_HOME,
+    VOD_FLEX_ID_MAGENTATV_PLUS,
+    VOD_ROOT_TILE_TITLES,
+    VOD_WHITE_LABEL_DEFAULT,
     VOD_PREFIX_EPISODE,
     VOD_PREFIX_SEASON,
     VOD_PREFIX_SERIES,
@@ -299,7 +301,7 @@ class VodManager:
         content_id is always a single opaque token — never split on "/" by
         the caller.  Dispatch is by prefix:
 
-            ""              → VOD home (top-level lanes)
+            ""              → VOD root = lanes of the MagentaTV+ grid
             "grid:<id>"     → StructuredGrid reached via a Teaser (its lanes)
             "lane:<id>"     → UnstructuredGrid lane (via registry)
             "series:<id>"   → GN_SERIES_… seasons
@@ -803,8 +805,8 @@ class VodManager:
         Turn the ``content.lanes`` of a StructuredGrid response into
         VodCategory nodes (``lane:<flexId>``), registering each lane's fetch URL.
 
-        Shared by the VOD home (several personal-bar grids, deduplicated via
-        *seen_flex_ids*) and by grid: nodes (genre pages etc.).
+        Shared by the VOD root (MagentaTV+ grid) and by grid: nodes (genre
+        pages etc.).  *seen_flex_ids* deduplicates lanes within one grid.
         """
         categories: List[VodCategory] = []
         lanes = (data.get("content") or {}).get("lanes", [])
@@ -873,42 +875,68 @@ class VodManager:
             )
         return categories
 
+    def _root_grid_candidates(self) -> List[tuple]:
+        """
+        Ordered ``(label, url)`` candidates for the VOD root grid (MagentaTV+).
+
+        1. personal-bar tile whose title is "MagentaTV+" (whitespace/case ignored)
+        2. personal-bar tile whose href is StructuredGrid/<VOD_FLEX_ID_MAGENTATV_PLUS>
+        3. constructed <base>/StructuredGrid/<id> (whiteLabelId is added only when
+           the base params do not carry one yet, i.e. before the first theme parse)
+
+        Other personal-bar tiles (Aktuelles, TV, Sport, Musik, Kids, ...) are
+        deliberately not part of the root: their grids are mostly empty for VOD,
+        and the relevant content is reachable from MagentaTV+ (lanes, GENRE).
+        """
+        candidates: List[tuple] = []
+        tiles = self._discover_vod_tile_urls()
+
+        for title, url in tiles.items():
+            if "".join(title.split()).casefold() in VOD_ROOT_TILE_TITLES:
+                candidates.append((title, url))
+                break
+
+        for title, url in tiles.items():
+            match = _GRID_PATH_RE.search(urlparse(url).path)
+            if match and match.group(1) == VOD_FLEX_ID_MAGENTATV_PLUS:
+                if (title, url) not in candidates:
+                    candidates.append((title, url))
+                break
+
+        fallback_url = f"{self._base_url()}/StructuredGrid/{VOD_FLEX_ID_MAGENTATV_PLUS}"
+        if not self._white_label_id:
+            fallback_url += f"?whiteLabelId={VOD_WHITE_LABEL_DEFAULT}"
+        if not candidates:
+            logger.warning(
+                f"{self._provider}: MagentaTV+ tile not found in personal bar, "
+                f"using fallback: {fallback_url}"
+            )
+        candidates.append(("MagentaTV+ (fallback)", fallback_url))
+        return candidates
+
     def _fetch_home_lanes(self, params: Dict) -> List[VodCategory]:
         """
-        Fetch VOD lanes from ALL discovered personal bar tiles.
+        VOD root: the lanes of the MagentaTV+ StructuredGrid.
 
-        Returns a flat list of unique lanes from all VOD-capable tiles,
-        deduplicated by flex_id.
+        Everything else (genres, kids, ...) is reached from there via lanes and
+        Teaser-based ``grid:`` nodes.  If the discovered tile URL cannot be
+        loaded, the constructed fallback URL is tried once.
         """
-        tile_urls = self._discover_vod_tile_urls()
-
-        if not tile_urls:
-            fallback_url = f"{self._base_url()}/StructuredGrid/{VOD_FLEX_ID_HOME}"
-            logger.warning(f"{self._provider}: No VOD tiles discovered, using fallback: {fallback_url}")
-            tile_urls = {"VOD": fallback_url}
-
-        categories: List[VodCategory] = []
-        seen_flex_ids: set = set()
-        theme_parsed = False
-
-        for title, url in tile_urls.items():
+        for label, url in self._root_grid_candidates():
             data = self._load_structured_grid(url, params)
             if not data:
-                logger.warning(f"{self._provider}: Failed to fetch StructuredGrid for '{title}' from {url}")
+                logger.warning(f"{self._provider}: Failed to fetch VOD root grid '{label}' from {url}")
                 continue
 
-            # Parse theme strings only once
-            if not theme_parsed:
-                self._parse_theme_strings(data)
-                theme_parsed = True
+            self._parse_theme_strings(data)
+            categories = self._lanes_from_structured_grid(data, set(), source=label)
+            logger.info(
+                f"{self._provider}: VOD root '{label}' initialized with {len(categories)} lanes"
+            )
+            return categories
 
-            categories.extend(self._lanes_from_structured_grid(data, seen_flex_ids, source=title))
-
-        logger.info(
-            f"{self._provider}: VOD root initialized with {len(categories)} lanes "
-            f"(from {len(tile_urls)} tile(s))"
-        )
-        return categories
+        logger.error(f"{self._provider}: VOD root could not be loaded from any candidate URL")
+        return []
 
     def _fetch_grid_lanes(self, content_id: str, params: Dict) -> Dict:
         """
