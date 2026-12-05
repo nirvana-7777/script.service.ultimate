@@ -3,9 +3,13 @@
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Dict, List, Optional
 
 from .content import Content, StreamingMode, ContentType
+# Shared with the EPG layer on purpose: one person model and one A/V track
+# model across EPG and VOD (see EPGProgramDetails.cast_details & co).
+from .epg_models import MediaTrack, PersonData
 from ..utils.logger import logger
 
 
@@ -212,6 +216,33 @@ class VodItem(Content):
     series_id: Optional[str] = None  # e.g. "GN_SERIES_184925"
     series_title: Optional[str] = None  # e.g. "Two and a Half Men"
 
+    # Enriched people (same buckets and PersonData as EPGProgramDetails, so a
+    # person id resolves identically via /api/providers/<p>/persons/<id>).
+    # ``cast`` / ``director`` above stay the plain-string view for Kodi and are
+    # derived from these in __post_init__ when not set explicitly.
+    cast_details: Optional[List[PersonData]] = None
+    directors_details: Optional[List[PersonData]] = None
+    writers_details: Optional[List[PersonData]] = None
+    producers_details: Optional[List[PersonData]] = None
+    presenter_details: Optional[List[PersonData]] = None
+
+    # Additional classification / metadata
+    countries: Optional[List[str]] = None  # production countries
+    community_rating: Optional[float] = None  # provider star rating, scale as delivered (0-5)
+    min_age: Optional[int] = None  # numeric age restriction (childProtectionLevel)
+    copyright: Optional[str] = None
+    is_kids_content: Optional[bool] = None
+
+    # Availability window (naive UTC). available_until is the "leaves the
+    # catalogue on" date; None = unknown or open-ended.
+    available_from: Optional[datetime] = None
+    available_until: Optional[datetime] = None
+
+    # Technical A/V info as advertised by the catalogue (not resolved streams)
+    video_qualities: Optional[List[str]] = None  # e.g. ["UHDHDR", "UHD", "HD", "SD"]
+    audio_formats: Optional[List[str]] = None  # e.g. ["Dolby Digital"]
+    media_tracks: Optional[List[MediaTrack]] = None  # audio + subtitle languages
+
     # Promotional
     trailer_url: Optional[str] = None
 
@@ -241,6 +272,12 @@ class VodItem(Content):
             self.season_number = None
         if self.episode_number is not None and self.episode_number < 0:
             self.episode_number = None
+
+        # Derive the plain-string credit views from the enriched ones.
+        if self.cast is None and self.cast_details:
+            self.cast = [p.name for p in self.cast_details if p.name]
+        if self.director is None and self.directors_details:
+            self.director = ", ".join(p.name for p in self.directors_details if p.name) or None
 
         # 🔥 CRITICAL: Call parent __post_init__ to validate Pricing vs Mode!
         super().__post_init__()
@@ -289,8 +326,27 @@ class VodItem(Content):
             "series_id": self.series_id,
             "series_title": self.series_title,
             "trailer_url": self.trailer_url,
+            "cast_details": self._persons_to_dicts(self.cast_details),
+            "directors_details": self._persons_to_dicts(self.directors_details),
+            "writers_details": self._persons_to_dicts(self.writers_details),
+            "producers_details": self._persons_to_dicts(self.producers_details),
+            "presenter_details": self._persons_to_dicts(self.presenter_details),
+            "countries": self.countries,
+            "community_rating": self.community_rating,
+            "min_age": self.min_age,
+            "copyright": self.copyright,
+            "is_kids_content": self.is_kids_content,
+            "available_from": self.available_from.isoformat() if self.available_from else None,
+            "available_until": self.available_until.isoformat() if self.available_until else None,
+            "video_qualities": self.video_qualities,
+            "audio_formats": self.audio_formats,
+            "media_tracks": [t.to_dict() for t in self.media_tracks] if self.media_tracks else None,
         })
         return result
+
+    @staticmethod
+    def _persons_to_dicts(persons: Optional[List[PersonData]]) -> Optional[List[Dict]]:
+        return [p.to_dict() for p in persons] if persons else None
 
     def validate(self) -> List[str]:
         warnings = []
@@ -302,6 +358,13 @@ class VodItem(Content):
             warnings.append("duration_seconds must be positive")
         if self.release_year is not None and not (1888 <= self.release_year <= 2100):
             warnings.append(f"Unusual release_year: {self.release_year}")
+        if (
+            self.available_from and self.available_until
+            and self.available_until < self.available_from
+        ):
+            warnings.append("available_until is before available_from")
+        if self.min_age is not None and self.min_age < 0:
+            warnings.append("min_age must not be negative")
         if not self.name:
             warnings.append("Name is empty or None")
         if not self.content_id:

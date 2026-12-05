@@ -73,9 +73,11 @@ from urllib.parse import parse_qs, urlparse, urlunparse
 from ...base.utils.logger import logger
 
 from ...base.models.vod import VodCategory, VodItem
+from ...base.models.epg_models import MediaKind, MediaTrack
 from ...base.models.pricing import AccessType, PricePoint, Pricing
 from ...base.models.quality import Quality
 
+from .vod_credits import BUCKETS as _CREDIT_BUCKETS, parse_person_lane_items
 from .constants import (
     QUALITY_FALLBACK,
     TVHUBS_BASE_URL,
@@ -108,6 +110,14 @@ _QUALITY_MAP: Dict[str, Quality] = {
 # guess. Replace with a real value if/when the API or app is found to expose
 # the actual rental window.
 _DEFAULT_RENTAL_HOURS = 48
+
+# partnerValidTo / validTo use 2099-12-31 as an "open-ended" sentinel.
+_OPEN_ENDED_YEAR = 2099
+
+# Person lane (CastAndCrewLane): bounded paging so a malformed total can never
+# turn one detail view into an unbounded request loop.
+_PERSON_LANE_PAGE_SIZE = 50
+_PERSON_LANE_MAX_PAGES = 3
 
 # Item types that are never browsable VOD content.  Note: "Teaser" is NOT in
 # this set -- a Teaser whose details.href points at a StructuredGrid is a
@@ -1191,6 +1201,177 @@ class VodManager:
         )
 
     # =========================================================================
+    # Private helpers – contentInformation metadata & credits
+    # =========================================================================
+
+    @staticmethod
+    def _is_open_ended(dt: Optional[datetime]) -> bool:
+        return dt is not None and dt.year >= _OPEN_ENDED_YEAR
+
+    def _map_content_information(self, info: Dict) -> Dict[str, Any]:
+        """
+        Map the metadata of a VodDetails ``contentInformation`` block that is
+        shared by movies and episodes to VodItem keyword arguments.
+
+        Only keys with a value are returned, so the result can be splatted into
+        ``VodItem.create_*`` without overriding anything with None.
+
+        Availability window: ``validTo`` is the server's own "leaves the
+        catalogue" date. The start comes from active flat-rate partners
+        (partners without buy/rent price, e.g. MagentaTV+), because a
+        TVOD partner's window says nothing about when the title was added.
+        Open-ended sentinels (year >= 2099) are dropped.
+        """
+        kwargs: Dict[str, Any] = {}
+
+        countries = [c for c in (info.get("countries") or []) if c]
+        if countries:
+            kwargs["countries"] = countries
+
+        stars = info.get("communityRatingStars")
+        try:
+            if stars is not None and float(stars) > 0:
+                kwargs["community_rating"] = float(stars)
+        except (ValueError, TypeError):
+            pass
+
+        level = info.get("childProtectionLevel")
+        try:
+            if level is not None and int(level) >= 0:
+                kwargs["min_age"] = int(level)
+        except (ValueError, TypeError):
+            pass
+
+        if info.get("copyright"):
+            kwargs["copyright"] = info["copyright"]
+        if isinstance(info.get("kidsModeContent"), bool):
+            kwargs["is_kids_content"] = info["kidsModeContent"]
+
+        valid_to = _parse_iso(info.get("validTo"))
+        flat_froms = [
+            _parse_iso(p.get("partnerValidFrom"))
+            for p in self._flatrate_partners(info)
+        ]
+        flat_froms = [d for d in flat_froms if d]
+        if flat_froms:
+            kwargs["available_from"] = min(flat_froms)
+        if valid_to and not self._is_open_ended(valid_to):
+            kwargs["available_until"] = valid_to
+
+        video_qualities = [q for q in (info.get("videoQualities") or []) if q]
+        if video_qualities:
+            kwargs["video_qualities"] = video_qualities
+        audio_formats = [q for q in (info.get("audioQualities") or []) if q]
+        if audio_formats:
+            kwargs["audio_formats"] = audio_formats
+
+        tracks = self._build_media_tracks(info)
+        if tracks:
+            kwargs["media_tracks"] = tracks
+
+        return kwargs
+
+    @staticmethod
+    def _build_media_tracks(info: Dict) -> List[MediaTrack]:
+        """
+        Audio / subtitle language tracks from the *LanguageCodes arrays.
+
+        Codes are kept raw (ISO 639-2, e.g. "deu"), as MediaTrack specifies.
+        Audio description and closed captions become accessible tracks.
+        Sign-language and clear-speech arrays have no MediaTrack kind and are
+        intentionally not mapped (always empty in captured payloads).
+        """
+        spec = (
+            ("audioLanguageCodes", MediaKind.AUDIO, False),
+            ("audioDescriptionLanguageCodes", MediaKind.AUDIO, True),
+            ("subtitleLanguageCodes", MediaKind.SUBTITLE, False),
+            ("closedCaptionLanguageCodes", MediaKind.SUBTITLE, True),
+        )
+        tracks: List[MediaTrack] = []
+        seen = set()
+        for field_name, kind, accessible in spec:
+            for code in info.get(field_name) or []:
+                if not code or (kind, code, accessible) in seen:
+                    continue
+                seen.add((kind, code, accessible))
+                tracks.append(
+                    MediaTrack(kind=kind, language=code, is_accessible=True if accessible else None)
+                )
+        return tracks
+
+    @staticmethod
+    def _flatrate_partners(info: Dict) -> List[Dict]:
+        """Active partners that carry no buy/rent price (subscription access)."""
+        return [
+            p for p in (info.get("partners") or [])
+            if p.get("buyPrice") is None
+            and p.get("rentPrice") is None
+            and _partner_is_active(p)
+        ]
+
+    def _fetch_person_credits(
+            self, content_block: Dict, params: Dict
+    ) -> Dict[str, List[Any]]:
+        """
+        Resolve cast & crew from the ``Person`` lane of a VodDetails response.
+
+        The lane is not inlined: ``lanes[type == "Person"].laneContentLink``
+        points at a CastAndCrewLane request. This costs one extra request per
+        detail view, so it is best effort -- any failure yields empty buckets
+        and never affects playback resolution.
+
+        Returns ``{bucket: [PersonData]}`` with every bucket present.
+        """
+        empty: Dict[str, List[Any]] = {b: [] for b in _CREDIT_BUCKETS}
+        lane = next(
+            (l for l in (content_block.get("lanes") or []) if l.get("type") == "Person"),
+            None,
+        )
+        href = ((lane or {}).get("laneContentLink") or {}).get("href")
+        if not href:
+            return empty
+
+        parsed = urlparse(href)
+        url = urlunparse(parsed._replace(query=""))
+        lane_params = dict(params)
+        lane_params.update({k: v[0] for k, v in parse_qs(parsed.query).items()})
+
+        items: List[Dict] = []
+        offset = 0
+        for _ in range(_PERSON_LANE_MAX_PAGES):
+            page_params = dict(lane_params)
+            page_params["$size"] = str(_PERSON_LANE_PAGE_SIZE)
+            page_params["$offset"] = str(offset)
+            data = self._get(url, page_params)
+            if not data:
+                break
+            content = data.get("content") or {}
+            page_items = content.get("items") or []
+            if not page_items:
+                break
+            items.extend(page_items)
+            offset += len(page_items)
+            total = (content.get("page") or {}).get("total")
+            if total is not None:
+                if offset >= total:
+                    break
+            elif len(page_items) < _PERSON_LANE_PAGE_SIZE:
+                break
+
+        if not items:
+            return empty
+        return parse_person_lane_items(items)
+
+    @staticmethod
+    def _credit_kwargs(credits: Dict[str, List[Any]]) -> Dict[str, Any]:
+        """Turn parsed credit buckets into VodItem ``<bucket>_details`` kwargs."""
+        return {
+            f"{bucket}_details": persons
+            for bucket, persons in credits.items()
+            if persons
+        }
+
+    # =========================================================================
     # Private helpers – Pricing
     # =========================================================================
 
@@ -1239,15 +1420,35 @@ class VodManager:
                     return pricing
 
         # Fall back to the first partner that actually carries a price.
-        # Partners such as Disney+ in the sample response have no buy/rentPrice
-        # at all (SVOD-only access) and are naturally skipped here.
         for partner in partners:
             if partner.get("buyPrice") is not None or partner.get("rentPrice") is not None:
                 pricing = self._create_pricing_from_partner(partner)
                 if pricing:
                     return pricing
 
+        # No priced partner: the title is flat-rate (SVOD) content, e.g. the
+        # "MagentaTV+" partner (partnerId "mt-mgm") with no buy/rentPrice.
+        # Previously this returned None ("unknown"), although it is known that
+        # a subscription is required. Only active partners count.
+        flatrate = self._flatrate_partners(content_info)
+        if flatrate:
+            return self._create_pricing_from_flatrate_partner(flatrate[0])
+
         return None
+
+    def _create_pricing_from_flatrate_partner(self, partner: Dict) -> Pricing:
+        """
+        Subscription (SVOD) pricing for a partner without buy/rent price.
+
+        The partner's display name is the required tier -- the API exposes no
+        finer package information (``packages`` is empty in captured payloads).
+        """
+        label = partner.get("partnerName") or partner.get("partnerId") or "unknown"
+        return Pricing(
+            access_type=AccessType.SVOD,
+            required_tiers=[label],
+            description=f"Included with {label}",
+        )
 
     def _create_pricing_from_partner(self, partner: Dict) -> Optional[Pricing]:
         """
@@ -1944,6 +2145,8 @@ class VodManager:
             session_manifest=session_manifest,
             pricing=pricing,
             trailer_url=trailer_href,
+            **self._map_content_information(info),
+            **self._credit_kwargs(self._fetch_person_credits(content_block, params)),
         )]
 
     def _pick_playback_media_id(self, playback_urls: List[Dict]) -> Optional[str]:
@@ -2115,6 +2318,8 @@ class VodManager:
             session_manifest=session_manifest,
             pricing=pricing,
             trailer_url=trailer_href,
+            **self._map_content_information(info),
+            **self._credit_kwargs(self._fetch_person_credits(content_block, params)),
         )]
 
     def _normalise_product_url(self, url: str) -> str:
