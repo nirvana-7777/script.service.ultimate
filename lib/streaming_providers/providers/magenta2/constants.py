@@ -465,3 +465,10 @@ DISTRIBUTION_PACKAGE_NAMES: dict = {
     452131099: "Fußball TV UHD",
     376449959: "Empty",
 }
+
+# Origin DVR window requested for timeshift (seconds). The live manifest alone
+# only exposes ~1 minute; appending ``dvr_window_length=<seconds>`` to the live
+# manifest URL makes the origin return a dynamic manifest with that much seekable
+# history (observed: 14400 -> timeShiftBufferDepth ~ 3h59m58s).
+DVR_WINDOW_SECONDS = 14400
+DVR_WINDOW_PARAM = "dvr_window_length"

@@ -150,9 +150,15 @@ def setup_stream_routes(app, manager, service):
 
         Example:
             GET /api/providers/rtlplus/channels/123/manifest/url
+
+        ?timeshift=true (channels only) returns the URL of the provider's DVR
+        window variant, for clients that play the upstream manifest directly
+        (pause / rewind / restart inside live TV). 400 when the provider has
+        no timeshift window; ignored for other content types.
         """
         try:
             country = request.query.get("country")
+            timeshift = request.query.get("timeshift", "false").lower() == "true"
 
             content_type_map = {
                 "channels": CONTENT_TYPE_CHANNEL,
@@ -166,8 +172,15 @@ def setup_stream_routes(app, manager, service):
 
             ct_const = content_type_map[content_type]
 
+            timeshift_kwargs = {}
+            if timeshift and ct_const == CONTENT_TYPE_CHANNEL:
+                if not getattr(manager.get_provider(provider), "timeshift_window", 0):
+                    response.status = 400
+                    return {"error": f'Timeshift is not supported by provider "{provider}"'}
+                timeshift_kwargs["timeshift"] = True
+
             manifest_url = helpers["_get_manifest_url"](
-                ct_const, provider, content_id, country=country
+                ct_const, provider, content_id, country=country, **timeshift_kwargs
             )
             if not manifest_url:
                 response.status = 404
@@ -577,7 +590,7 @@ def make_helpers(manager, service):
         return None
 
     def _redirect_or_fetch(content_type: str, provider: str, content_id: str,
-                            country, drm_variant: str):
+                            country, drm_variant: str, timeshift: bool = False):
         """
         Shared tail behavior for every "no proxy involved" outcome: check
         requires_manifest_context and either fetch + inject BaseURL, or do a
@@ -586,8 +599,13 @@ def make_helpers(manager, service):
         get identical, correct behavior instead of three independently
         maintained copies (previously the playable path had none of this at
         all and always redirected unconditionally).
+
+        timeshift: forwarded to the provider's manifest resolution so it can
+        ask its origin for the DVR window (live channels only; the caller has
+        already checked that the provider supports it).
         """
         provider_instance = manager.get_provider(provider)
+        timeshift_kwargs = {"timeshift": True} if timeshift else {}
 
         if provider_instance is None:
             logger.warning(
@@ -604,6 +622,7 @@ def make_helpers(manager, service):
                 manifest_url = _get_manifest_url(
                     content_type, provider, content_id,
                     country=country, drm_variant=drm_variant,
+                    **timeshift_kwargs,
                 )
                 if not manifest_url:
                     response.status = 404
@@ -647,6 +666,7 @@ def make_helpers(manager, service):
             manifest_url = _get_manifest_url(
                 content_type, provider, content_id,
                 country=country, drm_variant=drm_variant,
+                **timeshift_kwargs,
             )
             if not manifest_url:
                 response.status = 404
@@ -894,6 +914,7 @@ def make_helpers(manager, service):
             receiver_side: bool = False,
             no_proxy: bool = False,
             highest_quality_only: bool = False,
+            timeshift: bool = False,
     ):
         """
         Single resolver for every stream endpoint — replaces the former
@@ -949,6 +970,13 @@ def make_helpers(manager, service):
                            has no such parameter today, so it's a no-op for
                            catchup content that turns out unencrypted. Meaningless
                            when no_proxy=True (plain redirect, no rewriter involved).
+            timeshift: Live channels only. Ask the provider for the manifest
+                       variant that exposes its DVR window (pause / rewind /
+                       restart inside the window). Plain live playback never
+                       sets it, so its manifest and cache entries stay
+                       untouched. Ignored for catchup and for HLS (not
+                       implemented there yet); 400 when the provider has no
+                       timeshift window.
         """
         # --- Nested HLS playlist (?playlist=...): handled before everything else,
         # see _serve_hls_variant. ---
@@ -968,6 +996,16 @@ def make_helpers(manager, service):
             if window_error:
                 response.status = 400
                 return window_error
+
+        # --- Timeshift (live channels only). Catchup already addresses a
+        # fixed point in time, so the flag means nothing there. ---
+        if timeshift and (is_catchup or content_type != CONTENT_TYPE_CHANNEL):
+            timeshift = False
+        if timeshift:
+            provider_instance = manager.get_provider(provider)
+            if not getattr(provider_instance, "timeshift_window", 0):
+                response.status = 400
+                return {"error": f'Timeshift is not supported by provider "{provider}"'}
 
         # --- DRM header (best-effort, never fatal). Also returns the DRM
         # configs it fetched so the branches below can reuse them instead of
@@ -1144,7 +1182,10 @@ def make_helpers(manager, service):
         # Live / event / vod / recording path
         # ==================================================================
         if no_proxy:
-            return _redirect_or_fetch(content_type, provider, content_id, country, drm_variant)
+            return _redirect_or_fetch(
+                content_type, provider, content_id, country, drm_variant,
+                timeshift=timeshift,
+            )
 
         if keyids:
             # Deliberately NOT gated on manager.needs_proxy(provider) — that
@@ -1179,12 +1220,16 @@ def make_helpers(manager, service):
                     receiver_side=receiver_side,
                     drm_variant=drm_variant,
                     highest_quality_only=highest_quality_only,
+                    timeshift=timeshift,
                 )
             elif receiver_side:
                 # No proxy configured, but the client can decrypt on its own —
                 # best effort: redirect/fetch and hope the raw manifest
                 # carries adequate signaling.
-                return _redirect_or_fetch(content_type, provider, content_id, country, drm_variant)
+                return _redirect_or_fetch(
+                    content_type, provider, content_id, country, drm_variant,
+                    timeshift=timeshift,
+                )
             else:
                 # Server was supposed to decrypt but has nothing to decrypt with.
                 response.status = 503
@@ -1198,15 +1243,22 @@ def make_helpers(manager, service):
                 return service.get_proxied_manifest(
                     provider, content_id,
                     highest_quality_only=highest_quality_only,
+                    timeshift=timeshift,
                 )
             elif (needs_headers or needs_proxy) and not service.media_proxy_url:
                 logger.warning(
                     f"Provider {provider}/{content_id} needs proxy/headers but MEDIA_PROXY_URL is not set; "
                     "falling back to redirect (playback may fail)"
                 )
-                return _redirect_or_fetch(content_type, provider, content_id, country, drm_variant)
+                return _redirect_or_fetch(
+                    content_type, provider, content_id, country, drm_variant,
+                    timeshift=timeshift,
+                )
             else:
-                return _redirect_or_fetch(content_type, provider, content_id, country, drm_variant)
+                return _redirect_or_fetch(
+                    content_type, provider, content_id, country, drm_variant,
+                    timeshift=timeshift,
+                )
 
         else:
             # Encrypted, not ClearKey (Widevine / PlayReady / other non-ClearKey).
@@ -1236,8 +1288,12 @@ def make_helpers(manager, service):
                 return service.get_proxied_manifest(
                     provider, content_id,
                     highest_quality_only=highest_quality_only,
+                    timeshift=timeshift,
                 )
-            return _redirect_or_fetch(content_type, provider, content_id, country, drm_variant)
+            return _redirect_or_fetch(
+                content_type, provider, content_id, country, drm_variant,
+                timeshift=timeshift,
+            )
 
     # =========================================================================
     # TS PROXY (optional MPEG-TS converter — see mpegts-proxy.py)

@@ -83,7 +83,12 @@ from urllib.parse import urlencode, urlparse, urlunparse, parse_qs
 from ...base.models import DRMConfig
 from ...base.utils.logger import logger
 from ...base.utils.timestamp_converter import TimestampConverter
-from .constants import CONTENT_TYPE_LIVE, MAGENTA2_FALLBACK_ACCOUNT_URI
+from .constants import (
+    CONTENT_TYPE_LIVE,
+    DVR_WINDOW_PARAM,
+    DVR_WINDOW_SECONDS,
+    MAGENTA2_FALLBACK_ACCOUNT_URI,
+)
 from .endpoint_manager import EndpointManager
 from .config_models import ProviderConfig
 from .smil_manager import SmilManager
@@ -208,6 +213,38 @@ class PlaybackManager:
     ) -> Optional[str]:
         """
         Return the MPD manifest URL for *content_id*.
+
+        ``timeshift=True`` (live only, never together with a catchup window)
+        asks the origin for its DVR window by appending ``dvr_window_length``
+        to the resolved live URL. Plain live playback does not pass it, so its
+        URL stays exactly what the origin handed out. See ``_get_manifest`` for
+        how the URL itself is resolved.
+        """
+        timeshift = bool(kwargs.pop("timeshift", False))
+        url = self._get_manifest(content_id, content_type, **kwargs)
+        if (
+            url
+            and timeshift
+            and content_type == CONTENT_TYPE_LIVE
+            and not self._is_catchup_request(kwargs)
+        ):
+            return self._with_dvr_window(url)
+        return url
+
+    @staticmethod
+    def _with_dvr_window(url: str, seconds: int = DVR_WINDOW_SECONDS) -> str:
+        """Return *url* with the origin's DVR window parameter set (replaced if present)."""
+        parsed = urlparse(url)
+        existing: Dict[str, List[str]] = parse_qs(parsed.query, keep_blank_values=True)
+        existing[DVR_WINDOW_PARAM] = [str(int(seconds))]
+        new_query = urlencode({k: v[0] for k, v in existing.items()}, safe="")
+        return urlunparse(parsed._replace(query=new_query))
+
+    def _get_manifest(
+        self, content_id: str, content_type: str = CONTENT_TYPE_LIVE, **kwargs
+    ) -> Optional[str]:
+        """
+        Resolve the MPD manifest URL for *content_id*.
 
         *content_id* may be a numeric station_id or a playback pid for
         live/catchup requests (station ids are resolved here, after the

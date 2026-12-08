@@ -222,6 +222,9 @@ def setup_provider_routes(app, manager, service):
             "provider": provider,
             "country": provider_instance.country if provider_instance else "DE",
             "catchup_window_hours": provider_catchup_hours,  # CHANGE
+            "timeshift_window_seconds": int(
+                getattr(provider_instance, "timeshift_window", 0) or 0
+            ),
             "epg_window": {
                 "past_days": epg_window[0],
                 "future_days": epg_window[1],

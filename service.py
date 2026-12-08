@@ -614,11 +614,17 @@ class UltimateService:
         with _stage("flight"):
             return self._dash_flight.do(flight_key, produce)
 
-    def get_proxied_manifest(self, provider: str, channel_id: str, highest_quality_only: bool = False) -> str:
+    def get_proxied_manifest(self, provider: str, channel_id: str, highest_quality_only: bool = False,
+                             timeshift: bool = False) -> str:
         country = request.query.get("country")
         # The rewritten manifest differs per quality mode, so each mode has its own cache entry
         # (highest_quality_only used to bypass the cache and pay the full cold path on every request).
         cache_id = f"{channel_id}_hq" if highest_quality_only else channel_id
+        # The timeshift manifest (provider's DVR window) is a different document than plain live,
+        # so it never shares an entry with it; plain live keeps its key unchanged.
+        if timeshift:
+            cache_id = f"{cache_id}_ts"
+        timeshift_kwargs = {"timeshift": True} if timeshift else {}
 
         cached_mpd = self.mpd_cache.get(provider, cache_id)
         if cached_mpd:
@@ -637,7 +643,8 @@ class UltimateService:
             with _stage("resolve_url"):
                 try:
                     manifest_url = self.manager.get_channel_manifest(
-                        provider_name=provider, channel_id=channel_id, country=country
+                        provider_name=provider, channel_id=channel_id, country=country,
+                        **timeshift_kwargs,
                     )
                 except ValueError as e:  # e.g. provider not found/disabled: 404, as before this was moved into the flight
                     raise _ManifestUnavailable(str(e))
@@ -859,7 +866,7 @@ class UltimateService:
 
     def get_decrypted_manifest(self, provider: str, channel_id: str, keyids: dict,
                                 highest_quality_only: bool = False, receiver_side: bool = False,
-                                drm_variant: str = "auto") -> str:
+                                drm_variant: str = "auto", timeshift: bool = False) -> str:
         country = request.query.get("country")
         # Everything that changes the rewritten output belongs in the key: receiver-side vs
         # server-side differ in ContentProtection signalling AND in the /api/proxy vs /api/decrypt
@@ -867,7 +874,9 @@ class UltimateService:
         cache_key = (
             f"{provider}_{channel_id}_drm_{drm_variant}_{'recv' if receiver_side else 'srv'}"
             f"{'_hq' if highest_quality_only else ''}"
+            f"{'_ts' if timeshift else ''}"
         )
+        timeshift_kwargs = {"timeshift": True} if timeshift else {}
 
         cached_mpd = self._get_decrypted_cached(cache_key)
         if cached_mpd:
@@ -890,6 +899,7 @@ class UltimateService:
                 try:
                     manifest_url = self.manager.get_channel_manifest(
                         provider_name=provider, channel_id=channel_id, country=country, drm_variant=drm_variant,
+                        **timeshift_kwargs,
                     )
                 except ValueError as e:  # e.g. provider not found/disabled: 404, as before this was moved into the flight
                     raise _ManifestUnavailable(str(e))

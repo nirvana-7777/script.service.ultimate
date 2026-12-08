@@ -34,6 +34,7 @@ from .provider_mixins.metadata import ProviderMetadataMixin
 from .provider_mixins.recordings import ProviderRecordingsMixin
 from .provider_mixins.subscriptions import ProviderSubscriptionsMixin
 from .provider_mixins.timers import ProviderTimersMixin
+from .provider_mixins.timeshift import ProviderTimeshiftMixin
 from .provider_mixins.vod import ProviderVodMixin
 
 
@@ -49,6 +50,7 @@ class StreamingProvider(
     ProviderTimersMixin,
     ProviderFavoritesMixin,
     ProviderCatchupMixin,
+    ProviderTimeshiftMixin,
     ProviderSubscriptionsMixin,
 ):
     """

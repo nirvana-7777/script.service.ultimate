@@ -51,13 +51,18 @@ def setup_channel_routes(app, manager, service, helpers):
             # same axis internally — translated here at the route boundary.
             client_drm = request.query.get("client_drm", "false").lower() == "true"
             highest_quality_only = request.query.get("highest_quality_only", "false").lower() == "true"
+            # Live only: ask the provider for its DVR window (pause / rewind /
+            # restart). Plain live playback never sets it. Ignored for catchup,
+            # rejected with 400 downstream when the provider has no window.
+            timeshift = request.query.get("timeshift", "false").lower() == "true"
 
             logger.debug(
                 f"_handle_channel_stream: provider={provider} channel={channel_id} "
                 f"start_time={start_time!r} end_time={end_time!r} "
                 f"epg_id={epg_id!r} country={country!r} is_catchup={is_catchup} "
                 f"drm_variant={drm_variant} client_drm={client_drm} "
-                f"no_proxy={no_proxy} highest_quality_only={highest_quality_only}"
+                f"no_proxy={no_proxy} highest_quality_only={highest_quality_only} "
+                f"timeshift={timeshift}"
             )
 
             # Always defined so the _resolve_stream_unified call below is
@@ -113,6 +118,7 @@ def setup_channel_routes(app, manager, service, helpers):
                 receiver_side=client_drm,
                 no_proxy=no_proxy,
                 highest_quality_only=highest_quality_only,
+                timeshift=timeshift and not is_catchup,
             )
 
         except HTTPResponse:
@@ -142,6 +148,11 @@ def setup_channel_routes(app, manager, service, helpers):
         highest_quality_only query params it needs (see get_channel_stream's
         docstring for the full list). catchup_stream_url_template still
         carries {start_time}/{end_time} placeholders for DVR/catchup playback.
+
+        timeshift_seconds / timeshift_manifest_url describe the provider's
+        live DVR window (pause, rewind, restart inside live TV): the manifest
+        URL is the same stream route with timeshift=true; both are 0/None for
+        providers without one.
         """
         try:
             country = request.query.get("country")
@@ -186,6 +197,18 @@ def setup_channel_routes(app, manager, service, helpers):
                 if ts_stream_url else None
             )
 
+            # Timeshift (pause / rewind / restart inside live TV). Separate
+            # from catchup: it is the live stream with the provider's DVR
+            # window. 0 / None = the provider has none. Clients append their
+            # usual client_drm/drm_variant/... params to the URL, as for
+            # manifest_url.
+            provider_instance = manager.get_provider(provider)
+            timeshift_seconds = int(getattr(provider_instance, "timeshift_window", 0) or 0)
+            timeshift_manifest_url = (
+                f"{stream_url}{catchup_qs_sep}timeshift=true"
+                if timeshift_seconds > 0 else None
+            )
+
             return {
                 "provider": provider,
                 "channel_id": channel_id,
@@ -193,6 +216,8 @@ def setup_channel_routes(app, manager, service, helpers):
                 "catchup_stream_url_template": catchup_stream_url_template,
                 "ts_stream_url": ts_stream_url,
                 "ts_catchup_stream_url_template": ts_catchup_stream_url_template,
+                "timeshift_seconds": timeshift_seconds,
+                "timeshift_manifest_url": timeshift_manifest_url,
                 "stream_format": stream_format.value if stream_format else None,
             }
 

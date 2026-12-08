@@ -48,6 +48,7 @@ from .constants import (
     DEFAULT_MAX_RETRIES,
     DEFAULT_PLATFORM,
     DEFAULT_REQUEST_TIMEOUT,
+    DVR_WINDOW_SECONDS,
     IMAGE_SCALE_EPG_SIZE,
     IMAGE_SCALE_LOGO_SIZE,
     MAGENTA2_LEGACY_CLIENT_IDS,
@@ -542,6 +543,11 @@ class Magenta2Provider(StreamingProvider):
         every observed station, so 4 is correct.
         """
         return 4
+
+    @property
+    def timeshift_window(self) -> int:
+        """Seconds the origin keeps seekable when ``dvr_window_length`` is requested."""
+        return DVR_WINDOW_SECONDS
 
     @property
     def supported_auth_types(self) -> List[str]:
