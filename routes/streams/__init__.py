@@ -155,6 +155,11 @@ def setup_stream_routes(app, manager, service):
         window variant, for clients that play the upstream manifest directly
         (pause / rewind / restart inside live TV). 400 when the provider has
         no timeshift window; ignored for other content types.
+
+        ?start_time=&end_time= (channels only, epoch seconds) returns the
+        unproxied catchup URL for that window instead (restart of a running
+        programme: the scheduled end may still be in the future). Resolved
+        through get_catchup_manifest, like the catchup stream route.
         """
         try:
             country = request.query.get("country")
@@ -179,9 +184,30 @@ def setup_stream_routes(app, manager, service):
                     return {"error": f'Timeshift is not supported by provider "{provider}"'}
                 timeshift_kwargs["timeshift"] = True
 
-            manifest_url = helpers["_get_manifest_url"](
-                ct_const, provider, content_id, country=country, **timeshift_kwargs
-            )
+            catchup_window = None
+            if ct_const == CONTENT_TYPE_CHANNEL:
+                try:
+                    start_time = int(request.query.get("start_time", ""))
+                    end_time = int(request.query.get("end_time", ""))
+                    if 0 < start_time < end_time:
+                        catchup_window = (start_time, end_time)
+                except ValueError:
+                    pass  # not a catchup request
+
+            if catchup_window:
+                manifest_url = manager.get_catchup_manifest(
+                    provider_name=provider,
+                    channel_id=content_id,
+                    start_time=catchup_window[0],
+                    end_time=catchup_window[1],
+                    epg_id=request.query.get("epg_id"),
+                    country=country,
+                    drm_variant=request.query.get("drm_variant", "auto"),
+                )
+            else:
+                manifest_url = helpers["_get_manifest_url"](
+                    ct_const, provider, content_id, country=country, **timeshift_kwargs
+                )
             if not manifest_url:
                 response.status = 404
                 return {"error": f'Manifest not available for {content_type} "{content_id}" from provider "{provider}"'}
