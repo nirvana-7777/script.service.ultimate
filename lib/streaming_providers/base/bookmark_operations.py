@@ -183,6 +183,8 @@ class BookmarkOperations:
             )
             return bookmark
 
+        except UnsupportedOperationError:
+            raise
         except Exception as e:
             logger.error(f"Failed to update bookmark for '{content_id}': {e}")
             raise RuntimeError(f"Provider rejected bookmark update: {e}") from e

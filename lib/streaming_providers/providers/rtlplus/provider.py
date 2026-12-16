@@ -3,6 +3,7 @@
 import time
 from datetime import datetime
 from typing import ClassVar, Dict, List, Optional, Tuple, Any
+from .bookmarks_manager import RTLPlusBookmarksManager
 from ..lib_drmtoday import create_drmtoday_configs
 
 from ...base.models import DRMConfig, StreamingChannel, Event
@@ -80,6 +81,7 @@ class RTLPlusProvider(StreamingProvider):
         self.channel_manager = RTLPlusChannelManager(self)
         self.event_manager = RTLPlusEventManager(self)
         self._favorite_manager = RTLPlusFavoriteManager(self)
+        self._bookmarks_manager = RTLPlusBookmarksManager(self)
 
         # Manifest cache for VOD/events
         self._manifest_cache: Dict[str, tuple] = {}
@@ -112,6 +114,23 @@ class RTLPlusProvider(StreamingProvider):
     def implements_vod(self) -> bool:
         """RTL+ has a browsable VOD catalogue."""
         return True
+
+    @property
+    def implements_bookmarks(self) -> bool:
+        """RTL+ continue watching: list and remove."""
+        return True
+
+    def get_bookmarks(self, **kwargs):
+        return self._bookmarks_manager.get_bookmarks(**kwargs)
+
+    def update_bookmark(self, content_id, position_seconds, content_type,
+                        duration_seconds=None, title=None, **kwargs):
+        return self._bookmarks_manager.update_bookmark(
+            content_id, position_seconds, content_type, duration_seconds, title, **kwargs
+        )
+
+    def delete_bookmark(self, content_id: str, **kwargs) -> None:
+        self._bookmarks_manager.delete_bookmark(content_id, **kwargs)
 
     @property
     def implements_favorites(self) -> bool:

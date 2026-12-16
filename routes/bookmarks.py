@@ -269,6 +269,14 @@ def setup_bookmarks_routes(app, manager, service):
                     channel_name=data.get("channel_name"),
                     channel_logo=data.get("channel_logo"),
                 )
+            except UnsupportedOperationError as e:
+                response.status = 501
+                return {
+                    "error": "Not supported",
+                    "message": str(e),
+                    "provider": provider,
+                    "content_id": content_id,
+                }
             except ValueError as e:
                 response.status = 404
                 return {
@@ -380,6 +388,14 @@ def setup_bookmarks_routes(app, manager, service):
                     duration_seconds=duration_seconds,
                     title=data.get("title"),
                 )
+            except UnsupportedOperationError as e:
+                response.status = 501
+                return {
+                    "error": "Not supported",
+                    "message": str(e),
+                    "provider": provider,
+                    "content_id": content_id,
+                }
             except ValueError as e:
                 response.status = 404
                 return {
