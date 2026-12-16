@@ -441,7 +441,7 @@ class ProviderManager:
             provider_name: str,
             content_type: Optional[ContentType] = None,
             include_completed: bool = False,
-            include_stale: bool = False,
+            include_stale: bool = True,
             max_age_hours: int = 720,
     ) -> List[Bookmark]:
         """
@@ -583,7 +583,7 @@ class ProviderManager:
             self,
             content_type: Optional[ContentType] = None,
             include_completed: bool = False,
-            include_stale: bool = False,
+            include_stale: bool = True,
             max_age_hours: int = 720,
     ) -> Dict[str, List[Bookmark]]:
         """
@@ -610,7 +610,7 @@ class ProviderManager:
             self,
             content_type: Optional[ContentType] = None,
             include_completed: bool = False,
-            include_stale: bool = False,
+            include_stale: bool = True,
             max_age_hours: int = 720,
             sort_by: str = "last_updated",
     ) -> List[Bookmark]:

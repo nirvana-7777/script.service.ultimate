@@ -6,6 +6,7 @@ Mirrors the structure of RecordingOperations.
 
 from typing import Dict, List, Optional
 
+from .errors import UnsupportedOperationError
 from .models.bookmark import Bookmark, ContentType, ValidationLevel
 from .utils.logger import logger
 
@@ -29,7 +30,7 @@ class BookmarkOperations:
         provider_name: str,
         content_type: Optional[ContentType] = None,
         include_completed: bool = False,
-        include_stale: bool = False,
+        include_stale: bool = True,
         max_age_hours: int = 720,
     ) -> List[Bookmark]:
         """
@@ -218,6 +219,8 @@ class BookmarkOperations:
             provider.delete_bookmark(content_id=content_id)
             logger.info(f"Deleted bookmark for '{content_id}' from '{provider_name}'")
             return True
+        except UnsupportedOperationError:
+            raise
         except KeyError:
             logger.debug(f"Bookmark for '{content_id}' not found on '{provider_name}'")
             return False
@@ -275,7 +278,7 @@ class BookmarkOperations:
         self,
         content_type: Optional[ContentType] = None,
         include_completed: bool = False,
-        include_stale: bool = False,
+        include_stale: bool = True,
         max_age_hours: int = 720,
     ) -> Dict[str, List[Bookmark]]:
         """
@@ -330,7 +333,7 @@ class BookmarkOperations:
         self,
         content_type: Optional[ContentType] = None,
         include_completed: bool = False,
-        include_stale: bool = False,
+        include_stale: bool = True,
         max_age_hours: int = 720,
         sort_by: str = "last_updated",
     ) -> List[Bookmark]:
@@ -413,15 +416,13 @@ class BookmarkOperations:
 
         for name in enabled:
             try:
-                # include_stale=False so get_bookmarks returns only stale ones,
-                # and include_completed=True so completed-but-stale entries are
-                # also cleaned up.
-                stale = self.get_bookmarks(
-                    provider_name=name,
-                    include_completed=True,
-                    include_stale=False,
-                    max_age_hours=max_age_hours,
-                )
+                stale = [
+                    bookmark
+                    for bookmark in self.get_bookmarks(
+                        provider_name=name, include_completed=True, include_stale=True
+                    )
+                    if bookmark.is_stale(max_age_hours)
+                ]
 
                 if dry_run:
                     results[name] = len(stale)

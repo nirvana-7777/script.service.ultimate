@@ -77,6 +77,7 @@ from ...base.models.epg_models import MediaKind, MediaTrack
 from ...base.models.pricing import AccessType, PricePoint, Pricing
 from ...base.models.quality import Quality
 
+from .bookmark_ids import BookmarkIdIndex
 from .vod_credits import BUCKETS as _CREDIT_BUCKETS, parse_person_lane_items
 from .constants import (
     QUALITY_FALLBACK,
@@ -218,7 +219,9 @@ class VodManager:
             serial_number: Optional[str] = None,
             preferred_quality: str = "UHD",
             auth_headers_callback=None,
+            bookmark_ids: Optional[BookmarkIdIndex] = None,
     ):
+        self._bookmark_ids = bookmark_ids or BookmarkIdIndex()
         self._http = http_manager
         self._provider = provider_name
         self._provider_config = provider_config
@@ -1774,6 +1777,20 @@ class VodManager:
             offset: int = 0,
             page_size: int = VOD_DEFAULT_PAGE_SIZE,
     ) -> Dict:
+        """List a season and remember each episode's season for bookmarks."""
+        page = self._list_season_episodes(season_id, params, offset=offset, page_size=page_size)
+        for item in page["entries"]:
+            if item.content_id.startswith("episode:"):
+                self._bookmark_ids.remember_season(item.content_id[len("episode:"):], season_id)
+        return page
+
+    def _list_season_episodes(
+            self,
+            season_id: str,
+            params: Dict,
+            offset: int = 0,
+            page_size: int = VOD_DEFAULT_PAGE_SIZE,
+    ) -> Dict:
         """
         Fetch episodes for a season with pagination support.
 
@@ -2125,6 +2142,11 @@ class VodManager:
                     f"episode {content_id}; falling back to GN id"
                 )
 
+        self._bookmark_ids.remember_guid(effective_content_id, content_id)
+        self._bookmark_ids.remember_series(
+            content_id, info.get("seriesId"), info.get("seasonNumber")
+        )
+
         return [VodItem.create_episode(
             name=title,
             content_id=effective_content_id,
@@ -2300,6 +2322,8 @@ class VodManager:
                 f"{self._provider}: Could not resolve MPX mediaId for {content_id}; "
                 f"falling back to GN id + productInformationLink"
             )
+
+        self._bookmark_ids.remember_guid(effective_content_id, content_id)
 
         return [VodItem.create_movie(
             name=title,

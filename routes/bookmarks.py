@@ -5,6 +5,7 @@ Mirrors the structure of recordings.py.
 """
 
 from bottle import request, response
+from streaming_providers.base.errors import UnsupportedOperationError
 from streaming_providers.base.models.bookmark import ContentType
 from streaming_providers.base.utils import logger
 
@@ -24,7 +25,7 @@ def setup_bookmarks_routes(app, manager, service):
         Query parameters:
         - content_type: Optional (LIVE, VOD, EVENT, RECORDING, SERIES, RADIO)
         - include_completed: Optional bool (true/false) — default false
-        - include_stale: Optional bool (true/false) — default false
+        - include_stale: Optional bool (true/false) — default true
         - max_age_hours: Optional int — default 720 (30 days)
 
         Returns:
@@ -57,7 +58,7 @@ def setup_bookmarks_routes(app, manager, service):
             include_completed = request.params.get("include_completed", "false").lower() in (
                 "1", "true", "yes"
             )
-            include_stale = request.params.get("include_stale", "false").lower() in (
+            include_stale = request.params.get("include_stale", "true").lower() in (
                 "1", "true", "yes"
             )
 
@@ -444,6 +445,14 @@ def setup_bookmarks_routes(app, manager, service):
                     provider_name=provider,
                     content_id=content_id,
                 )
+            except UnsupportedOperationError as e:
+                response.status = 501
+                return {
+                    "error": "Deletion not supported",
+                    "message": str(e),
+                    "provider": provider,
+                    "content_id": content_id,
+                }
             except ValueError as e:
                 response.status = 404
                 return {
@@ -536,7 +545,7 @@ def setup_bookmarks_routes(app, manager, service):
             include_completed = request.params.get("include_completed", "false").lower() in (
                 "1", "true", "yes"
             )
-            include_stale = request.params.get("include_stale", "false").lower() in (
+            include_stale = request.params.get("include_stale", "true").lower() in (
                 "1", "true", "yes"
             )
 

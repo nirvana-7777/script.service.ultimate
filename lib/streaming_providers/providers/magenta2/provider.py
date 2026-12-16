@@ -61,6 +61,8 @@ from . import constants as _constants
 from .discovery import DiscoveryService
 from .endpoint_manager import EndpointManager
 from .models import Magenta2PlaybackRestrictedException  # noqa: F401 – re-exported
+from .bookmark_ids import BookmarkIdIndex
+from .bookmarks_manager import Magenta2BookmarksManager
 from .auth_bridge import AuthBridge
 
 # drm_variant vocabulary as documented by ProviderCatchupMixin — used only
@@ -90,6 +92,7 @@ class _ManagerBundle(NamedTuple):
     attribute assignment so readers can never observe a mixed generation."""
     vod: VodManager
     recordings: RecordingsManager
+    bookmarks: Magenta2BookmarksManager
     timers: TimersManager
     smil: SmilManager
     channel: ChannelManager
@@ -282,6 +285,8 @@ class Magenta2Provider(StreamingProvider):
         # ── recording content_id → manifest_script; shared with PlaybackManager ──
         # Survives refresh_configuration() rebuilds (playback cache, not config state).
         self._recording_url_cache: Dict[str, str] = {}
+        # ── GUID / series context for bookmarks; also survives rebuilds.
+        self._bookmark_ids = BookmarkIdIndex()
 
         # ── Auth bridge ───────────────────────────────────────────────────────
         # Constructed BEFORE the domain managers: the managers receive
@@ -735,8 +740,17 @@ class Magenta2Provider(StreamingProvider):
             session_id=self.session_id,
             serial_number=self.serial_number,
             auth_headers_callback=self._vod_auth_headers,
+            bookmark_ids=self._bookmark_ids,
         )
         logger.debug("VodManager constructed")
+
+        bookmarks = Magenta2BookmarksManager(
+            http_manager=self.http_manager,
+            provider_name=self.provider_name,
+            provider_config=endpoint_manager.config,
+            auth_headers_callback=self._pvr_auth_headers,
+            id_index=self._bookmark_ids,
+        )
 
         recordings = RecordingsManager(
             http_manager=self.http_manager,
@@ -818,6 +832,7 @@ class Magenta2Provider(StreamingProvider):
         return _ManagerBundle(
             vod=vod,
             recordings=recordings,
+            bookmarks=bookmarks,
             timers=timers,
             smil=smil,
             channel=channel,
@@ -1228,6 +1243,27 @@ class Magenta2Provider(StreamingProvider):
             page_size=page_size,
             **kwargs,
         )
+
+    # ------------------------------------------------------------------ #
+    # Bookmarks (resume positions)                                        #
+    # ------------------------------------------------------------------ #
+
+    @property
+    def implements_bookmarks(self) -> bool:
+        return True
+
+    def get_bookmarks(self, **kwargs: Any) -> Any:
+        return self._managers.bookmarks.get_bookmarks(**kwargs)
+
+    def update_bookmark(self, content_id: str, position_seconds: int, content_type: Any,
+                        duration_seconds: Optional[int] = None, title: Optional[str] = None,
+                        **kwargs: Any) -> Any:
+        return self._managers.bookmarks.update_bookmark(
+            content_id, position_seconds, content_type, duration_seconds, title, **kwargs
+        )
+
+    def delete_bookmark(self, content_id: str, **kwargs: Any) -> None:
+        self._managers.bookmarks.delete_bookmark(content_id, **kwargs)
 
     def search_vod(
             self,
