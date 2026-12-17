@@ -3,11 +3,13 @@ import base64
 import json
 import time
 import hashlib
+import threading
 from typing import Any, Dict, Optional, List
 
 from ...base.auth.base_auth import BaseAuthToken, TokenAuthLevel
 from ...base.auth.base_oauth2_auth import BaseOAuth2Authenticator
 from ...base.models.proxy_models import ProxyConfig
+from ...base.settings.profile_store import ProfileStore
 from ...base.utils.logger import logger
 from .constants import RTLPlusConfig, RTLPlusDefaults
 from .models import RTLPlusAuthToken, RTLPlusClientCredentials, RTLPlusUserCredentials
@@ -50,7 +52,8 @@ class RTLPlusAuthenticator(BaseOAuth2Authenticator):
         self._bedrock_token: Optional[str] = None
         self._bedrock_token_expiry: float = 0
         self._cached_user_id: Optional[str] = None
-        self._selected_profile_id: Optional[str] = None
+        self._profile_store = ProfileStore()
+        self._profile_lock = threading.RLock()
 
         self.enable_oidc_discovery(
             discovery_url=RTLPlusDefaults.AUTH_REALM_BASE,
@@ -310,13 +313,40 @@ class RTLPlusAuthenticator(BaseOAuth2Authenticator):
         return token
 
     def get_bedrock_token(self, force_refresh: bool = False) -> str:
-        """Get or refresh Bedrock token, including profile ID if available."""
+        """Get or refresh Bedrock token for the active profile."""
         if self._config is None:
             raise RuntimeError("RTLPlusAuthenticator._config is None — object was not properly initialised")
-        if not force_refresh and self._bedrock_token and self._bedrock_token_expiry > time.time() + 300:
-            logger.debug(f"Using cached bedrock token (expires at {self._bedrock_token_expiry})")
-            return self._bedrock_token
+        with self._profile_lock:
+            if not force_refresh and self._bedrock_token and self._bedrock_token_expiry > time.time() + 300:
+                return self._bedrock_token
 
+            profile_id = self.get_selected_profile_id()
+            try:
+                token, expiry, _ = self._request_bedrock_token(profile_id)
+            except Exception as e:
+                status = getattr(getattr(e, "response", None), "status_code", None) or getattr(e, "status", None)
+                if not profile_id or status not in (400, 403, 404):
+                    raise
+                # Profile was probably deleted elsewhere.
+                logger.warning(f"RTL+ rejected profile {profile_id} ({status}), dropping the selection")
+                self._store_profile(None)
+                token, expiry, _ = self._request_bedrock_token(None)
+            self._bedrock_token, self._bedrock_token_expiry = token, expiry
+            return token
+
+    def switch_profile(self, profile_id: str) -> None:
+        """Activate a profile. Nothing changes if any step fails."""
+        with self._profile_lock:
+            token, expiry, claim = self._request_bedrock_token(profile_id)
+            if claim and claim != profile_id:
+                raise ValueError(f"Token was issued for profile {claim}, not {profile_id}")
+            if not claim:
+                logger.warning("RTL+ token has no profileid claim, cannot verify the switch")
+            self._store_profile(profile_id)
+            self._bedrock_token, self._bedrock_token_expiry = token, expiry
+
+    def _request_bedrock_token(self, profile_id: Optional[str]):
+        """Returns (token, expiry, profileid claim) without caching anything."""
         oauth_token = self.get_bearer_token()
         if not oauth_token:
             raise ValueError("No OAuth token available for Bedrock token request")
@@ -330,7 +360,6 @@ class RTLPlusAuthenticator(BaseOAuth2Authenticator):
 
         logger.debug(f"Timestamp: {timestamp}, Auth token: {auth_token}")
 
-        profile_id = self.get_selected_profile_id()
         logger.debug(f"Using profile_id: {profile_id}")
 
         headers = self.config.get_bedrock_token_headers(
@@ -352,27 +381,24 @@ class RTLPlusAuthenticator(BaseOAuth2Authenticator):
         response.raise_for_status()
 
         data = response.json()
-        self._bedrock_token = data.get("token")
+        token = data.get("token")
+        if not token:
+            raise ValueError("No token in Bedrock token response")
+        expiry = time.time() + 3600
+        claim = None
         logger.debug(f"Bedrock token response: {data.keys() if data else 'empty'}")
 
-        if self._bedrock_token:
-            try:
-                parts = self._bedrock_token.split(".")
-                if len(parts) >= 2:
-                    payload = parts[1]
-                    padding = 4 - len(payload) % 4
-                    if padding != 4:
-                        payload += "=" * padding
-                    decoded = json.loads(base64.b64decode(payload))
-                    self._bedrock_token_expiry = decoded.get("exp", 0)
-                    logger.debug(
-                        f"Bedrock token obtained with profile: {decoded.get('profileid', 'none')}, expires: {self._bedrock_token_expiry}")
-            except Exception as e:
-                logger.debug(f"Could not decode Bedrock token expiry: {e}")
-                self._bedrock_token_expiry = time.time() + 3600
+        try:
+            payload = token.split(".")[1]
+            payload += "=" * (-len(payload) % 4)
+            decoded = json.loads(base64.urlsafe_b64decode(payload))
+            expiry = decoded.get("exp", expiry)
+            claim = decoded.get("profileid")
+        except Exception as e:
+            logger.warning(f"Could not decode Bedrock token: {e}")
 
-        logger.debug("RTL+ Bedrock token obtained successfully")
-        return self._bedrock_token
+        logger.debug(f"RTL+ Bedrock token obtained, profile: {claim}, expires: {expiry}")
+        return token, expiry, claim
 
     def get_upfront_token(self, content_id: str, uid: str) -> str:
         """
@@ -408,9 +434,6 @@ class RTLPlusAuthenticator(BaseOAuth2Authenticator):
         """
         Extract user ID (sub claim) from the current OAuth token.
         """
-        if self._cached_user_id:
-            return self._cached_user_id
-
         token = self.get_bearer_token()
         if not token:
             return None
@@ -523,58 +546,46 @@ class RTLPlusAuthenticator(BaseOAuth2Authenticator):
 
     def select_profile(self, profile_id: str = None) -> bool:
         """
-        Select a profile to use for this session.
-        If no profile_id provided, fetches profiles and selects the first adult profile.
+        Select a profile. Without profile_id the first adult profile is used.
         """
-        if not profile_id:
-            user_id = self.get_user_id_from_token()
-            if not user_id:
-                logger.error("Cannot select profile: No user ID available")
-                return False
-
-            try:
-                profiles = self.get_user_profiles(user_id)
-                logger.debug(f"Fetched profiles: {profiles}")
-
-                adult_profiles = [p for p in profiles if p.get("profile_type") == "adult"]
-                if not adult_profiles:
+        try:
+            if not profile_id:
+                adults = [p for p in self.get_user_profiles() if p.get("profile_type") == "adult"]
+                if not adults:
                     logger.error("No adult profiles found")
                     return False
-
-                profile_id = adult_profiles[0].get("uid")
-                profile_username = adult_profiles[0].get("username")
-                logger.info(f"Selected profile: {profile_username} (ID: {profile_id})")
-            except Exception as e:
-                logger.error(f"Failed to fetch/select profile: {e}")
-                return False
-
-        self._selected_profile_id = profile_id
-
-        if hasattr(self.credentials, "profile_id"):
-            self.credentials.profile_id = profile_id
-            self.save_credentials(self.credentials)
-
-        self.invalidate_bedrock_token()
-
-        logger.info(f"Profile selected successfully: {profile_id}")
+                profile_id = adults[0].get("uid")
+            self.switch_profile(profile_id)
+        except Exception as e:
+            logger.error(f"Failed to select profile: {e}")
+            return False
+        logger.info(f"Profile selected: {profile_id}")
         return True
 
     def get_selected_profile_id(self) -> Optional[str]:
-        """Get the currently selected profile ID."""
-        if hasattr(self, "_selected_profile_id") and self._selected_profile_id:
-            return self._selected_profile_id
+        """Active profile of the logged-in account (persisted)."""
+        if not self.has_user_session():
+            return None
+        account = self.get_user_id_from_token()
+        return self._profile_store.get(self.provider_name, account) if account else None
 
-        if hasattr(self.credentials, "profile_id") and self.credentials.profile_id:
-            return self.credentials.profile_id
+    def _store_profile(self, profile_id: Optional[str]) -> None:
+        account = self.get_user_id_from_token()
+        if not account:
+            raise ValueError("No user ID available")
+        self._profile_store.set(self.provider_name, account, profile_id)
 
-        return None
+    def has_user_session(self) -> bool:
+        """True for password logins and QR/device logins."""
+        return (self.has_user_credentials()
+                or self.get_current_token_level() == TokenAuthLevel.USER_AUTHENTICATED)
 
     def ensure_profile_selected(self) -> bool:
         """Ensure a profile is selected, auto-selecting if needed."""
         if self.get_selected_profile_id():
             return True
 
-        if self.has_user_credentials():
+        if self.has_user_session():
             return self.select_profile()
 
         return False

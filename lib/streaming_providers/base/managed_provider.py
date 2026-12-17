@@ -86,6 +86,7 @@ from .models.drm.drm_config import validate_drm_set
 from .models.drm.exceptions import DRMError
 from .protocols import DrmManagerProtocol
 from .provider import StreamingProvider
+from .managers.profiles import ProfileManager
 from .vod import normalize_vod_result
 
 _ROUTED = ("channels", "vod")
@@ -138,6 +139,7 @@ class ManagedProvider(StreamingProvider):
         self.bookmarks = self._build_bookmarks()
         self.catchup = self._build_catchup()
         self.drm = self._build_drm()
+        self.profiles = self._build_profiles()
         self._check_wiring()
 
     def _build_channels(self) -> Optional[ChannelManager]:
@@ -164,6 +166,9 @@ class ManagedProvider(StreamingProvider):
     def _build_drm(self) -> Optional[DrmManagerProtocol]:
         return None
 
+    def _build_profiles(self) -> Optional[ProfileManager]:
+        return None
+
     def _check_wiring(self) -> None:
         expected = {
             "channels": ChannelManager,
@@ -173,6 +178,7 @@ class ManagedProvider(StreamingProvider):
             "favorites": FavoritesManager,
             "bookmarks": BookmarksManager,
             "catchup": CatchupManager,
+            "profiles": ProfileManager,
         }
         for attr, abc_type in expected.items():
             mgr = getattr(self, attr)
@@ -233,7 +239,7 @@ class ManagedProvider(StreamingProvider):
             name: getattr(self, f"implements_{name}")
             for name in (
                 "channels", "vod", "epg", "recordings", "favorites",
-                "bookmarks", "catchup", "drm",
+                "bookmarks", "catchup", "drm", "profiles",
             )
         }
 

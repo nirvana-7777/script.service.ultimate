@@ -14,6 +14,7 @@ from ...base.models.favorite import FavoriteType, Favorite
 from .auth import RTLPlusAuthenticator
 from .constants import RTLPlusConfig, RTLPlusDefaults
 from .layout_helpers import unwrap_target
+from .profile_manager import RTLPlusProfileManager
 from .vod_manager import RTLPlusVodManager
 from .channel_manager import RTLPlusChannelManager
 from .event_manager import RTLPlusEventManager
@@ -62,6 +63,7 @@ class RTLPlusProvider(StreamingProvider):
 
         # Layout cache (shared across all layout types)
         self._layout_cache: Dict[str, Tuple[Dict, float]] = {}
+        self._profile_generation = 0  # bumped on every profile switch
         self.LAYOUT_CACHE_TTL = RTLPlusDefaults.LAYOUT_CACHE_TTL
 
         # Try authentication
@@ -69,7 +71,7 @@ class RTLPlusProvider(StreamingProvider):
             self.bearer_token = self.authenticator.get_bearer_token()
 
             # Ensure a profile is selected for user-authenticated sessions
-            if self.authenticator.has_user_credentials():
+            if self.authenticator.has_user_session():
                 self.authenticator.ensure_profile_selected()
 
         except Exception as e:
@@ -82,6 +84,7 @@ class RTLPlusProvider(StreamingProvider):
         self.event_manager = RTLPlusEventManager(self)
         self._favorite_manager = RTLPlusFavoriteManager(self)
         self._bookmarks_manager = RTLPlusBookmarksManager(self)
+        self.profiles = RTLPlusProfileManager(self)
 
         # Manifest cache for VOD/events
         self._manifest_cache: Dict[str, tuple] = {}
@@ -216,6 +219,8 @@ class RTLPlusProvider(StreamingProvider):
             if (now - cached_time) < self.LAYOUT_CACHE_TTL:
                 return cached_data
 
+        generation = self._profile_generation
+
         # Get tokens
         oauth_token = self.get_user_bearer_token()
         if not oauth_token:
@@ -262,7 +267,9 @@ class RTLPlusProvider(StreamingProvider):
             response.raise_for_status()
             data = response.json()
 
-            self._layout_cache[cache_key] = (data, now)
+            # Don't cache a response that belongs to the previous profile.
+            if generation == self._profile_generation:
+                self._layout_cache[cache_key] = (data, now)
             return data
 
         except Exception as e:
@@ -466,6 +473,13 @@ class RTLPlusProvider(StreamingProvider):
             logger.warning(f"Best asset has no manifest URL: {best_asset}")
 
         return manifest_url
+
+    def reset_profile_state(self) -> None:
+        """Drop everything that belongs to the previously active profile."""
+        self._profile_generation += 1
+        self._layout_cache.clear()
+        self._manifest_cache.clear()
+        self._bookmarks_manager.reset_sessions()
 
     def invalidate_layout_cache(self, cache_key: str = None):
         """Invalidate layout cache for a specific key or all keys."""
@@ -820,7 +834,7 @@ class RTLPlusProvider(StreamingProvider):
         Returns:
             List of DRMConfig objects
         """
-        if self.authenticator.has_user_credentials():
+        if self.authenticator.has_user_session():
             if not self.authenticator.ensure_profile_selected():
                 logger.warning("Failed to select profile for DRM request")
 

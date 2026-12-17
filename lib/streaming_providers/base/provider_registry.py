@@ -11,7 +11,7 @@ from .utils.logger import logger
 
 _CAPABILITY_NAMES = (
     "channels", "vod", "epg", "recordings", "favorites", "bookmarks",
-    "catchup", "drm",
+    "catchup", "drm", "profiles",
 )
 
 

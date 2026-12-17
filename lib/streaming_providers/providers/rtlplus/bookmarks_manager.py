@@ -66,6 +66,9 @@ class RTLPlusBookmarksManager(BookmarksManager):
         self._urls: Dict[str, str] = {}  # clip_id -> web player URL
         self._sessions: Dict[str, Dict] = {}  # clip_id -> playback report state
 
+    def reset_sessions(self) -> None:
+        self._sessions.clear()
+
     # -- public API ---------------------------------------------------------
 
     def get_bookmarks(self, **kw: Any) -> List[Bookmark]:

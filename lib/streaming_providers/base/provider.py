@@ -31,6 +31,7 @@ from .provider_mixins.epg import ProviderEpgMixin
 from .provider_mixins.favorites import ProviderFavoritesMixin
 from .provider_mixins.http import ProviderHttpMixin
 from .provider_mixins.metadata import ProviderMetadataMixin
+from .provider_mixins.profiles import ProviderProfilesMixin
 from .provider_mixins.recordings import ProviderRecordingsMixin
 from .provider_mixins.subscriptions import ProviderSubscriptionsMixin
 from .provider_mixins.timers import ProviderTimersMixin
@@ -49,6 +50,7 @@ class StreamingProvider(
     ProviderRecordingsMixin,
     ProviderTimersMixin,
     ProviderFavoritesMixin,
+    ProviderProfilesMixin,
     ProviderCatchupMixin,
     ProviderTimeshiftMixin,
     ProviderSubscriptionsMixin,

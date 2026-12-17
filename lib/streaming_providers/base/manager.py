@@ -16,6 +16,7 @@ from .recording_operations import RecordingOperations
 from .timer_operations import TimerOperations
 from .bookmark_operations import BookmarkOperations
 from .favorite_operations import FavoriteOperations
+from .profile_operations import ProfileOperations
 from .models import StreamingChannel
 from .models.bookmark import Bookmark, ContentType
 from .models.favorite import FavoriteType, Favorite
@@ -46,6 +47,7 @@ class ProviderManager:
         self.timer_ops = TimerOperations(self.registry)
         self.bookmark_ops = BookmarkOperations(self.registry)
         self.favorite_ops = FavoriteOperations(self.registry)
+        self.profile_ops = ProfileOperations(self.registry)
 
         # Backward compatibility - expose managers directly
         self.drm_plugin_manager = self.drm_ops.drm_plugin_manager
