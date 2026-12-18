@@ -81,6 +81,14 @@ class RTLPlusDefaults:
 #    IMAGE_PARAMS = "auto=webp&blur=0&fit=scale_crop&height=320&interlace=1&optimize=high&width=213"
     IMAGE_PARAMS = "auto=webp&blur=0&fit=scale_crop&height=630&interlace=1&optimize=high&width=1120"
     IMAGE_PARAMS_LOGO = "auto=avif&blur=0&fit=scale_crop&height=1080&interlace=1&optimize=high&width=1080"
+    # Role-specific variants: the signature covers the params, and scale_crop
+    # crops to width x height, so each aspect ratio needs matching dimensions.
+    IMAGE_PARAMS_POSTER = "auto=webp&blur=0&fit=scale_crop&height=900&interlace=1&optimize=high&width=600"
+    IMAGE_PARAMS_BANNER = "auto=webp&blur=0&fit=scale_crop&height=360&interlace=1&optimize=high&width=1080"
+    IMAGE_PARAMS_SQUARE = "auto=webp&blur=0&fit=scale_crop&height=720&interlace=1&optimize=high&width=720"
+    # Generic filler IDs seen in idsByRatio for ratios without real artwork
+    # ("15:4": "409", "2:5": "406"); shared by many programs, so never useful.
+    IMAGE_PLACEHOLDER_IDS = frozenset({"406", "409"})
     IMAGE_SIGNING_KEY = "x9vGg4RNeNBqV2nBfhqLV6cN4n"
 
     # Anonymous credentials (fallback)

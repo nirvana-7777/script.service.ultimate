@@ -10,6 +10,7 @@ from .content import Content, StreamingMode, ContentType
 # Shared with the EPG layer on purpose: one person model and one A/V track
 # model across EPG and VOD (see EPGProgramDetails.cast_details & co).
 from .epg_models import MediaTrack, PersonData
+from .images import ImageSet
 from ..utils.logger import logger
 
 
@@ -115,6 +116,10 @@ class VodCategory:
     logo_url: Optional[str] = None
     description: Optional[str] = None
 
+    # Additional artwork (poster, banner, clearlogo ...). logo_url stays the
+    # single best thumbnail and is filled from images.thumb when unset.
+    images: Optional[ImageSet] = None
+
     # Hint about how many children this node has (may be None if unknown)
     child_count: Optional[int] = None
 
@@ -148,6 +153,9 @@ class VodCategory:
         if not self.provider:
             raise ValueError("VodCategory requires provider")
 
+        if self.images and not self.logo_url:
+            self.logo_url = self.images.thumb
+
     @property
     def slug(self) -> str:
         if not self._slug:
@@ -169,6 +177,7 @@ class VodCategory:
             "slug": self.slug,
             "provider": self.provider,
             "logo_url": self.logo_url,
+            "images": self.images.to_dict() if self.images else None,
             "description": self.description,
             "child_count": self.child_count,
             "details_url": self.details_url,
@@ -251,6 +260,10 @@ class VodItem(Content):
     # False → full broadcast recording  (videoType == "STANDALONE_EVENT" etc.)
     is_highlight: bool = False
 
+    # Additional artwork (poster, banner, clearlogo ...). logo_url stays the
+    # single best thumbnail and is filled from images.thumb when unset.
+    images: Optional[ImageSet] = None
+
     # Cached slug (see VodCategory._slug)
     _slug: Optional[str] = field(default=None, init=False, repr=False, compare=False)
 
@@ -278,6 +291,9 @@ class VodItem(Content):
             self.cast = [p.name for p in self.cast_details if p.name]
         if self.director is None and self.directors_details:
             self.director = ", ".join(p.name for p in self.directors_details if p.name) or None
+
+        if self.images and not self.logo_url:
+            self.logo_url = self.images.thumb
 
         # 🔥 CRITICAL: Call parent __post_init__ to validate Pricing vs Mode!
         super().__post_init__()
@@ -326,6 +342,7 @@ class VodItem(Content):
             "series_id": self.series_id,
             "series_title": self.series_title,
             "trailer_url": self.trailer_url,
+            "images": self.images.to_dict() if self.images else None,
             "cast_details": self._persons_to_dicts(self.cast_details),
             "directors_details": self._persons_to_dicts(self.directors_details),
             "writers_details": self._persons_to_dicts(self.writers_details),

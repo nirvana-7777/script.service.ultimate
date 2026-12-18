@@ -8,7 +8,7 @@ channel_manager.  No I/O, no provider references — safe to import anywhere.
 Centralises:
   - Lock-target unwrapping         (_unwrap_target)
   - German date parsing            (parse_german_datetime)
-  - Signed image URL construction  (build_image_url, extract_thumbnail)
+  - Signed image URL construction  (build_image_url, extract_thumbnail, extract_image_set)
 """
 
 import hashlib
@@ -16,6 +16,7 @@ import re
 from datetime import datetime
 from typing import Dict, Optional
 
+from ...base.models.images import ImageSet
 from .constants import RTLPlusDefaults
 
 # ---------------------------------------------------------------------------
@@ -200,3 +201,84 @@ def extract_thumbnail_from_layout(layout: Dict) -> Optional[str]:
     if image_id:
         return build_image_url(image_id)
     return None
+
+# ---------------------------------------------------------------------------
+# Multi-image extraction
+# ---------------------------------------------------------------------------
+
+def _real_id(image_id) -> Optional[str]:
+    """Return the id as str unless it is empty or a known placeholder."""
+    if not image_id:
+        return None
+    image_id = str(image_id)
+    return None if image_id in RTLPlusDefaults.IMAGE_PLACEHOLDER_IDS else image_id
+
+
+def _id_for_ratios(image: Dict, *ratios: str) -> Optional[str]:
+    ids = image.get("idsByRatio") or {}
+    for ratio in ratios:
+        found = _real_id(ids.get(ratio))
+        if found:
+            return found
+    return None
+
+
+def _wide_id(image: Dict) -> Optional[str]:
+    """Best ~16:9 id of an image block (falls back to its own ``id``)."""
+    return _id_for_ratios(image, "16:9") or _real_id(image.get("id"))
+
+
+def _url(image_id: Optional[str], params: str) -> Optional[str]:
+    return build_image_url(image_id, params) if image_id else None
+
+
+def extract_image_set(item_content: Dict, *, program_art_thumb: bool = False) -> ImageSet:
+    """
+    Build an ``ImageSet`` from a Bedrock block item's ``itemContent``.
+
+    Bedrock items carry two image blocks:
+
+    * ``image``          - for list items inside a program/season this is the
+                           episode still; in the home "Jetzt weiterschauen"
+                           list it is already the program art.
+    * ``secondaryImage`` - the program key art ("Let's Dance").
+
+    The official client shows the program art for continue-watching style
+    entries, so ``program_art_thumb=True`` makes ``thumb`` come from
+    ``secondaryImage`` and keeps the episode still as ``fanart``.  With the
+    default, ``thumb`` is the episode still and the program art becomes
+    ``fanart``.  Nothing is dropped either way.
+
+    ``poster``/``banner``/``square`` come from ``idsByRatio`` of the block that
+    supplies ``thumb`` first, then the other block; ``clearlogo`` is ``logo``.
+    """
+    image = item_content.get("image") or {}
+    second = item_content.get("secondaryImage") or {}
+
+    primary, other = (second, image) if (program_art_thumb and second) else (image, second)
+
+    thumb_id = _wide_id(primary) or _wide_id(other)
+    fanart_id = _wide_id(other)
+    if fanart_id == thumb_id:
+        fanart_id = None
+
+    def pick(*ratios: str) -> Optional[str]:
+        return _id_for_ratios(primary, *ratios) or _id_for_ratios(other, *ratios)
+
+    logo = item_content.get("logo") or {}
+    logo_id = _real_id(logo.get("id"))
+
+    return ImageSet(
+        thumb=_url(thumb_id, RTLPlusDefaults.IMAGE_PARAMS),
+        fanart=_url(fanart_id, RTLPlusDefaults.IMAGE_PARAMS),
+        poster=_url(pick("2:3", "3:4"), RTLPlusDefaults.IMAGE_PARAMS_POSTER),
+        banner=_url(pick("3:1"), RTLPlusDefaults.IMAGE_PARAMS_BANNER),
+        square=_url(pick("1:1"), RTLPlusDefaults.IMAGE_PARAMS_SQUARE),
+        clearlogo=_url(logo_id, RTLPlusDefaults.IMAGE_PARAMS),
+    )
+
+
+def extract_image_set_from_layout(layout: Dict) -> ImageSet:
+    """ImageSet from a full layout's ``seo.image`` (thumb only; no ratio data there)."""
+    image_id = _real_id(((layout.get("seo") or {}).get("image") or {}).get("id"))
+    return ImageSet(thumb=_url(image_id, RTLPlusDefaults.IMAGE_PARAMS))

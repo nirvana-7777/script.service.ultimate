@@ -4,6 +4,7 @@ from .content import Content, ContentType, StreamingMode
 from .quality import Quality
 from .drm import DRMConfig, DRMSystem, LicenseConfig, LicenseUnwrapperParams
 from .event import Event, EventStatus
+from .images import ImageSet
 from .subscription import SubscriptionPackage, UserSubscription
 
 __all__ = [
@@ -11,6 +12,7 @@ __all__ = [
     "Content",
     "Channel",
     "Event",
+    "ImageSet",
     # Backward compatibility
     "StreamingChannel",
     # Enums

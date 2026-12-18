@@ -26,6 +26,8 @@ from .layout_helpers import (
     build_image_url,
     extract_thumbnail,
     extract_thumbnail_from_layout,
+    extract_image_set,
+    extract_image_set_from_layout,
 )
 
 FOLDER_NAMES = {
@@ -482,7 +484,9 @@ class RTLPlusVodManager:
                 value_layout = target.get("value_layout", {})
 
                 if value_layout.get("type") == "video" and value_layout.get("id") == clip_id:
-                    vod_item = self._extract_vod_item_from_block_item(item)
+                    # Single-clip lookup (next-videos / continue-watching style
+                    # blocks): match the official client and use the program art.
+                    vod_item = self._extract_vod_item_from_block_item(item, program_art_thumb=True)
                     if vod_item:
                         return vod_item
 
@@ -572,7 +576,7 @@ class RTLPlusVodManager:
                             program_categories.append(cat)
                         continue
 
-                    vod_item = self._extract_vod_item_from_block_item(item)
+                    vod_item = self._extract_vod_item_from_block_item(item, program_art_thumb=True)
                     if vod_item:
                         program_categories.append(vod_item)
 
@@ -672,7 +676,7 @@ class RTLPlusVodManager:
 
                 # Try to extract as VodItem first (if it has video assets)
                 if self._item_has_video_assets(item):
-                    vod_item = self._extract_vod_item_from_block_item(item)
+                    vod_item = self._extract_vod_item_from_block_item(item, program_art_thumb=True)
                     if vod_item:
                         entries.append(vod_item)
                 else:
@@ -755,6 +759,9 @@ class RTLPlusVodManager:
                 movie_item.name = layout_title
             if not movie_item.logo_url:
                 movie_item.logo_url = extract_thumbnail_from_layout(layout)
+            if not movie_item.images:
+                layout_images = extract_image_set_from_layout(layout)
+                movie_item.images = None if layout_images.is_empty else layout_images
             if not movie_item.description:
                 movie_item.description = (
                         layout.get("entity", {}).get("metadata", {}).get("description")
@@ -1099,7 +1106,8 @@ class RTLPlusVodManager:
                             episode_number=-1,
                         )
                         vod_item.description = item_content.get("description")
-                        vod_item.logo_url = extract_thumbnail(item_content)
+                        vod_item.images = extract_image_set(item_content)
+                        vod_item.logo_url = vod_item.images.thumb or extract_thumbnail(item_content)
                         return vod_item
 
         return None
@@ -1224,6 +1232,8 @@ class RTLPlusVodManager:
         )
         vod_item.description = metadata.get("description")
         vod_item.logo_url = extract_thumbnail_from_layout(layout)
+        layout_images = extract_image_set_from_layout(layout)
+        vod_item.images = None if layout_images.is_empty else layout_images
         vod_item.duration_seconds = video_meta.get("duration")
         vod_item.genre = parent.get("seo", "")
         vod_item.series_title = parent.get("name")
@@ -1234,7 +1244,9 @@ class RTLPlusVodManager:
 
         return vod_item
 
-    def _extract_vod_item_from_block_item(self, item: Dict) -> Optional[VodItem]:
+    def _extract_vod_item_from_block_item(
+            self, item: Dict, *, program_art_thumb: bool = False
+    ) -> Optional[VodItem]:
         # Early validation
         if not item or not isinstance(item, dict) or item.get("itemType") != "classic":
             return None
@@ -1434,7 +1446,8 @@ class RTLPlusVodManager:
         vod_item.series_title = series_title or None
         vod_item.episode_title = episode_title or None
         vod_item.description = description or highlight or extra_details
-        vod_item.logo_url = extract_thumbnail(item_content)
+        vod_item.images = extract_image_set(item_content, program_art_thumb=program_art_thumb)
+        vod_item.logo_url = vod_item.images.thumb or extract_thumbnail(item_content)
         vod_item.duration_seconds = self._extract_duration(item_content)
         vod_item.progress = item_content.get("progress", 0)
 
@@ -1520,6 +1533,7 @@ class RTLPlusVodManager:
             content_id=content_id,
             provider=self._provider.provider_name,
             logo_url=extract_thumbnail(item_content),
+            images=extract_image_set(item_content),
             description=item_content.get("description") or item_content.get("highlight"),
         )
 
