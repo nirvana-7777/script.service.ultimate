@@ -28,6 +28,7 @@ from ...base.managers import ChannelManager
 from ...base.models import Channel
 from ...base.utils.logger import logger
 from ...base.utils.transport import transport_errors
+from . import vod_ids
 from .constants import VIDEO_BY_CANONICAL_QUERY, ZdfDefaults
 from .models import (
     ZdfChannel,
@@ -57,6 +58,11 @@ class ZdfChannelManager(ChannelManager):
         )
         # Provider-owned dict, borrowed by reference: canonical -> (ptmd path, ts).
         self._ptmd_cache = ptmd_cache if ptmd_cache is not None else {}
+
+    def handles_content_id(self, content_id: str) -> bool:
+        # Live ids are bare canonicals; every VOD id is prefixed (vod_ids.py).
+        # Without this the router would resolve a VOD id on the live path.
+        return not vod_ids.is_vod_id(content_id)
 
     # ------------------------------------------------------------------
     # Request helper: one retry after a token rejection

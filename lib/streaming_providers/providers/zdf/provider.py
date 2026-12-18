@@ -2,8 +2,9 @@
 """
 ZDF provider (live TV of ZDF, ZDFneo, ZDFinfo, 3sat, phoenix, KiKA, ARTE).
 
-Capabilities: channels only. Clear HLS streams, no account, no DRM, no EPG
-(the generic XMLTV path answers EPG), no catchup.
+Capabilities: channels and VOD (Mediathek: movies, series, genres, channels).
+Clear HLS streams, no account, no DRM, no EPG (the generic XMLTV path
+answers EPG), no catchup.
 
 Known limitations:
   * Streams are geo-limited to Germany; a ProxyConfig only affects the
@@ -21,6 +22,7 @@ from ...base.models.proxy_models import ProxyConfig
 from .auth import ZdfAuth
 from .channel_manager import ZdfChannelManager
 from .constants import ZdfConfig, ZdfDefaults
+from .vod_manager import ZdfVodManager
 
 __all__ = ["ZdfProvider"]
 
@@ -65,6 +67,7 @@ class ZdfProvider(ManagedProvider):
         self.auth = ZdfAuth(http_manager=self.http_manager, config=self.provider_config)
         # 4. caches (provider-owned, borrowed by the manager)
         self._ptmd_cache: Dict[str, Tuple[str, float]] = {}
+        self._vod_ptmd_cache: Dict[str, Tuple[str, float]] = {}
         # 5. managers -- must be the last line
         self._init_managers()
 
@@ -75,4 +78,13 @@ class ZdfProvider(ManagedProvider):
             country=self.country,
             config=self.provider_config,
             ptmd_cache=self._ptmd_cache,
+        )
+
+    def _build_vod(self) -> ZdfVodManager:
+        return ZdfVodManager(
+            http_manager=self.http_manager,
+            auth=self.auth,
+            country=self.country,
+            config=self.provider_config,
+            ptmd_cache=self._vod_ptmd_cache,
         )

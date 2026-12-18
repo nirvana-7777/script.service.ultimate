@@ -11,13 +11,17 @@ scheduled shows); `is_channel_node` is the one place that decides what counts
 as a channel.
 """
 
+import html
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from ...base.models import Channel
+from ...base.models import Channel, ContentType
+from ...base.models.pricing import AccessType, Pricing
+from ...base.models.vod import VodCategory, VodItem
+from . import vod_ids
 from .constants import ZdfDefaults
 
 
@@ -245,3 +249,245 @@ class ZdfPlayout:
             ptmd_id=data.get("id") or "",
             station=_attr(attributes, "station"),
         )
+
+
+# ----------------------------------------------------------------------
+# VOD
+# ----------------------------------------------------------------------
+# (content_id, ptmd path) pairs found while parsing a list; the manager puts
+# them into its cache so playback needs no VideoByCanonical round-trip.
+PtmdHint = Optional[Tuple[str, str]]
+
+_FSK = re.compile(r"FSK\s*(\d+)", re.IGNORECASE)
+_LI = re.compile(r"<li>(.*?)</li>", re.IGNORECASE | re.DOTALL)
+_TAG = re.compile(r"<[^>]+>")
+_BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_MOVIE = "MOVIE"
+
+
+def _pick_image(image: Any) -> Optional[str]:
+    """Best URL of an ImagePropertyConnection ({"layouts": {...}}), or None."""
+    layouts = (image or {}).get("layouts") or {}
+    for key in ZdfDefaults.IMAGE_LAYOUT_ORDER:
+        if layouts.get(key):
+            return layouts[key]
+    return None
+
+
+def _parse_dt(value: Any) -> Optional[datetime]:
+    """ISO-8601 -> naive UTC (the VodItem convention); None for empty/garbage."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _fsk(streaming_options: Any) -> Tuple[Optional[str], Optional[int]]:
+    """('FSK 12', 12) from streamingOptions.fskMetaCollection; (None, None) for 'none'."""
+    title = ((streaming_options or {}).get("fskMetaCollection") or {}).get("title") or ""
+    match = _FSK.search(title)
+    if not match:
+        return None, None
+    age = int(match.group(1))
+    return f"FSK {age}", age
+
+
+def _text(raw: str) -> str:
+    """Small HTML fragment (<br/>, tags, entities) -> plain text."""
+    return html.unescape(_TAG.sub("", _BR.sub("\n", raw))).strip()
+
+
+def _first(items: Any) -> Dict[str, Any]:
+    return items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else {}
+
+
+def _first_media(node: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    The plain media of a video. `currentMedia.nodes` may list a sign-language
+    ("DGS") variant BEFORE the default one, so the first node is not enough.
+    """
+    nodes = (node.get("currentMedia") or {}).get("nodes")
+    if isinstance(nodes, list):
+        for media in nodes:
+            if isinstance(media, dict) and media.get("vodMediaType") == ZdfDefaults.VOD_MEDIA_PREFERRED:
+                return media
+    return _first(nodes)
+
+
+def _ptmd_hint(content_id: str, media: Dict[str, Any]) -> PtmdHint:
+    template = media.get("ptmdTemplate")
+    return (content_id, resolve_ptmd_path(template)) if template else None
+
+
+def _free() -> Pricing:
+    return Pricing(access_type=AccessType.FREE)
+
+
+def parse_long_info(long_info: Any) -> Tuple[Optional[str], List[str], Optional[str]]:
+    """
+    (long description, cast names, director) from a video's `longInfoText`.
+
+    The text is a list of styled blocks: plain paragraphs (the plot), then a
+    "Darsteller" and a "Stab" headline each followed by an HTML <li> list of
+    "Role - Person" entries. Anything unexpected is ignored, never raised.
+    """
+    description: List[str] = []
+    cast: List[str] = []
+    directors: List[str] = []
+    section = ""
+    for item in (long_info or {}).get("items") or []:
+        for block in (item or {}).get("paragraph") or []:
+            style, raw = block.get("style"), block.get("text") or ""
+            if style == "headline":
+                section = raw.strip().lower()
+            elif style == "subheadline":
+                continue                      # "Die Handlung": a label, not content
+            elif section in ("darsteller", "stab"):
+                for entry in _LI.findall(raw):
+                    role, sep, person = _text(entry).rpartition(" - ")
+                    person = person.strip()
+                    if not sep or not person or person.lower() == "und andere":
+                        continue
+                    if section == "darsteller":
+                        cast.append(person)
+                    elif role.strip().lower() == "regie":
+                        directors.append(person)
+            elif not section and raw.strip():
+                description.append(_text(raw))
+    return ("\n\n".join(description) or None), cast, (", ".join(directors) or None)
+
+
+def parse_meta_collection(payload: Any) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """(smartCollections nodes, next cursor or None) of a getMetaCollectionContent response."""
+    data = _raise_on_graphql_errors(payload)
+    content = data.get("metaCollectionContent")
+    if not isinstance(content, dict) or not isinstance(content.get("smartCollections"), list):
+        raise ValueError("response is missing data.metaCollectionContent.smartCollections")
+    page = content.get("pageInfo") or {}
+    cursor = page.get("endCursor") if page.get("hasNextPage") else None
+    return content["smartCollections"], cursor
+
+
+def parse_search_results(payload: Any) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """(result items, next cursor or None) of a getSearchResults response."""
+    data = _raise_on_graphql_errors(payload)
+    search = data.get("searchDocuments")
+    if not isinstance(search, dict) or not isinstance(search.get("results"), list):
+        raise ValueError("response is missing data.searchDocuments.results")
+    items = [r["item"] for r in search["results"] if isinstance(r, dict) and r.get("item")]
+    page = search.get("pageInfo") or {}
+    return items, (page.get("endCursor") if page.get("hasNextPage") else None)
+
+
+def vod_entry_from_smart_collection(
+    node: Dict[str, Any], provider_name: str
+) -> Tuple[Any, PtmdHint]:
+    """
+    One entry of a list -> (VodItem | VodCategory, ptmd hint).
+
+    collectionType MOVIE is a playable film (its `video` carries the ptmd
+    template); every other type (SEASON_SERIES, ENDLESS_SERIES,
+    HYBRID_BINGE_SERIES, ...) is a series container.
+    """
+    title = (node.get("title") or (node.get("teaser") or {}).get("title") or "").strip()
+    logo = _pick_image((node.get("teaser") or {}).get("imageWithoutLogo"))
+    if node.get("collectionType") != _MOVIE:
+        category = VodCategory(
+            name=title or node["canonical"],
+            content_id=vod_ids.series_id(node["canonical"]),
+            provider=provider_name,
+            logo_url=logo,
+            child_count=node.get("countEpisodes"),
+        )
+        return category, None
+
+    video = node["video"]
+    content_id = vod_ids.video_id(video["canonical"])
+    media = _first_media(video)
+    rating, min_age = _fsk(node.get("streamingOptions"))
+    structural = node.get("structuralMetadata") or {}
+    genre = (structural.get("genreMetaCollection") or {}).get("title")
+    vod = (video.get("availability") or {}).get("vod") or {}
+    item = VodItem(
+        name=title or video["canonical"],
+        content_id=content_id,
+        provider=provider_name,
+        logo_url=logo,
+        mode="vod",
+        content_type=ContentType.MOVIE,
+        pricing=_free(),
+        genre=genre,
+        genres=[genre] if genre else None,
+        duration_seconds=media.get("duration"),
+        rating=rating,
+        min_age=min_age,
+        is_kids_content=structural.get("isChildrenContent"),
+        available_until=_parse_dt(vod.get("endDate")),
+    )
+    return item, _ptmd_hint(content_id, media)
+
+
+def parse_seasons(payload: Any) -> Tuple[str, List[Dict[str, Any]]]:
+    """(series title, season dicts {id, number, title, countEpisodes}) of a SEASONS_QUERY response."""
+    data = _raise_on_graphql_errors(payload)
+    collection = data.get("smartCollectionByCanonical")
+    if not collection:
+        raise LookupError("series not found")
+    nodes = (collection.get("seasons") or {}).get("nodes") or []
+    return (collection.get("title") or "").strip(), [n for n in nodes if n.get("id")]
+
+
+def parse_season_episodes(payload: Any) -> Tuple[str, List[Dict[str, Any]], Optional[str]]:
+    """(series title, episode nodes, next cursor or None) of a SEASON_EPISODES_QUERY response."""
+    data = _raise_on_graphql_errors(payload)
+    collection = data.get("smartCollectionByCanonical")
+    if not collection:
+        raise LookupError("series not found")
+    season = _first((collection.get("seasons") or {}).get("nodes"))
+    episodes = season.get("episodes") or {}
+    page = episodes.get("pageInfo") or {}
+    cursor = page.get("endCursor") if page.get("hasNextPage") else None
+    return (collection.get("title") or "").strip(), episodes.get("nodes") or [], cursor
+
+
+def vod_item_from_episode(
+    node: Dict[str, Any], provider_name: str, series_canonical: str, series_title: str
+) -> Tuple[VodItem, PtmdHint]:
+    """One episode node of SEASON_EPISODES_QUERY -> (VodItem, ptmd hint)."""
+    content_id = vod_ids.video_id(node["canonical"])
+    media = _first_media(node)
+    teaser = node.get("teaser") or {}
+    info = node.get("episodeInfo") or {}
+    rating, min_age = _fsk(node.get("streamingOptions"))
+    vod = (node.get("availability") or {}).get("vod") or {}
+    long_description, cast, director = parse_long_info(node.get("longInfoText"))
+    item = VodItem(
+        name=(teaser.get("title") or node.get("title") or node["canonical"]).strip(),
+        content_id=content_id,
+        provider=provider_name,
+        logo_url=_pick_image(teaser.get("imageWithoutLogo")),
+        description=teaser.get("description"),
+        mode="vod",
+        content_type=ContentType.SERIES,
+        pricing=_free(),
+        duration_seconds=media.get("duration"),
+        release_year=node.get("productionYear"),
+        rating=rating,
+        min_age=min_age,
+        long_description=long_description,
+        cast=cast or None,
+        director=director,
+        season_number=info.get("seasonNumber"),
+        episode_number=info.get("episodeNumber"),
+        series_id=vod_ids.series_id(series_canonical),
+        series_title=series_title or None,
+        is_kids_content=(node.get("structuralMetadata") or {}).get("isChildrenContent"),
+        available_from=_parse_dt(vod.get("visibleFrom")),
+        available_until=_parse_dt(vod.get("endDate")),
+    )
+    return item, _ptmd_hint(content_id, media)

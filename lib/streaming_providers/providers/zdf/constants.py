@@ -104,6 +104,87 @@ class ZdfDefaults:
     # need no VideoByCanonical round-trip).
     PTMD_PATH_CACHE_TTL = 300.0
 
+    # --- VOD (getMetaCollectionContent / seasonByCanonical) ---------------
+    # Lists: persisted-query GET, same api-auth (appToken) headers as the
+    # channel list. The hash was identical in two web builds; if ZDF ever
+    # rotates it the request fails with a GraphQL error -> update it here.
+    META_OPERATION = "getMetaCollectionContent"
+    META_QUERY_HASH = "77ceb45f1cfe90fa13484080ad21346dccf64bc5d7667c160b3a26d8cc02b24f"
+    META_PAGE_SIZE = 48
+    # `input.appId` of the web client. It changes with every web build
+    # (zdf-web-7953932d, zdf-web-8dcaa512, ...); override via config["web_app_id"].
+    # VERIFY: whether the server checks it at all.
+    WEB_APP_ID = "zdf-web-8dcaa512"
+    AB_GROUP = "gruppe-e"
+    USER_SEGMENT = "segment_v3_7"
+    EPISODES_PAGE_SIZE = 24
+    # Search: persisted-query GET; no appId / user block, `group` = abGroup.
+    # `first` was 6 for the web client's "top results" preview.
+    SEARCH_OPERATION = "getSearchResults"
+    SEARCH_QUERY_HASH = "fb8c23affbd23934ef96960924570f8a0f4f6ad441f803f0bc7e78d9167e8777"
+    SEARCH_MODE = "TOP_RESULTS"
+    SEARCH_PAGE_SIZE = 24
+    # A video can offer several media (sign-language "DGS" variant, audio
+    # description, ...); the plain one is "DEFAULT".
+    VOD_MEDIA_PREFERRED = "DEFAULT"
+    SEASONS_PAGE_SIZE = 100
+    # VOD ptmd paths do not change; keep them long, but bounded.
+    VOD_PTMD_CACHE_TTL = 6 * 3600.0
+    VOD_PTMD_CACHE_MAX = 2000
+    # Image layouts, best first, for logo/teaser pictures.
+    IMAGE_LAYOUT_ORDER = ("dim1280X720", "dim768X432", "dim640X720", "dim384X216", "original")
+
+    # Root of the VOD tree (static: the /kategorien page lists the same
+    # collections; scraping it buys nothing but breakage). Curated
+    # collections (Nachrichten, Sport, Barrierefrei), A-Z and Live&TV are
+    # NOT supported yet -- they use other queries.
+    VOD_ROOT_COLLECTIONS = (
+        ("pub-form-10010", "Serien"),
+        ("pub-form-10004", "Filme"),
+        ("pub-form-10003", "Dokus"),
+        ("pub-form-10009", "Reportagen"),
+        ("pub-form-10013", "Magazine"),
+        ("pub-form-10055", "Shows"),
+        ("genre-10029", "Kultur"),
+    )
+    # "Sender": MetaCollections of type CONTENT_OWNER.
+    VOD_CHANNEL_COLLECTIONS = (
+        ("content-owner-zdf", "ZDF"),
+        ("content-owner-detail-neo", "ZDFneo"),
+        ("content-owner-detail-info", "ZDFinfo"),
+        ("content-owner-detail-zdftivi", "ZDFtivi"),
+        ("content-owner-kika", "KiKA"),
+        ("content-owner-3sat", "3sat"),
+        ("content-owner-phoenix", "phoenix"),
+        ("content-owner-arte", "ARTE"),
+        ("content-owner-funk", "funk"),
+        ("content-owner-ard", "ARD"),
+    )
+    # "Genres & mehr": the 41 tiles of "Noch mehr zum Streamen entdecken".
+    VOD_GENRE_COLLECTIONS = (
+        ("genre-10094", "Abenteuer"), ("genre-10015", "Action"),
+        ("pub-form-10075", "Animation"), ("genre-10016", "Architektur"),
+        ("genre-10017", "Bildung"), ("genre-10018", "Comedy"),
+        ("genre-10954", "Coming-Of-Age"), ("genre-10019", "Drama"),
+        ("genre-10020", "Ernährung"), ("genre-10021", "Fantasy"),
+        ("fsk-fsk16", "FSK 16"), ("genre-10022", "Geschichte"),
+        ("genre-10023", "Gesellschaft"), ("genre-10024", "Gesundheit"),
+        ("pub-form-10005", "Gottesdienste"), ("genre-10025", "Horror"),
+        ("genre-10026", "Kochen"), ("genre-10027", "Komödie"),
+        ("pub-form-10008", "Konzerte"), ("genre-10028", "Krimi"),
+        ("genre-10030", "Märchen"), ("genre-10031", "Medical Fiction"),
+        ("genre-10032", "Musik"), ("genre-10280", "Mystery"),
+        ("genre-10282", "Natur"), ("genre-10283", "Politik"),
+        ("pub-form-10014", "Portraits"), ("genre-10284", "Ratgeber"),
+        ("genre-10285", "Reise"), ("genre-10955", "Romance"),
+        ("genre-10286", "Royals"), ("genre-10287", "Satire"),
+        ("genre-10288", "Science Fiction"), ("genre-10289", "Sex"),
+        ("genre-10291", "Stars"), ("pub-form-10056", "Talk"),
+        ("genre-10292", "Thriller"), ("genre-10293", "True Crime"),
+        ("genre-10294", "Umwelt"), ("genre-10295", "Wirtschaft"),
+        ("genre-10296", "Wissen"),
+    )
+
     # --- Cosmetics -----------------------------------------------------
     # `tvService` of the list is used as channel name; these fix the spelling.
     CHANNEL_NAME_OVERRIDES = {
@@ -138,6 +219,65 @@ query VideoByCanonical($canonical: String!) {
 }
 """
 
+# Seasons of a series (own query: the web client gets the list from server-side
+# rendered data). VERIFY: the API accepts this ad-hoc query text; it uses only
+# fields of the web client's own seasonByCanonical query.
+SEASONS_QUERY = """
+query seasonsByCanonical($canonical: String!, $first: Int = 100, $seasonFilterBy: SeasonsConnectionFilterByInput) {
+  smartCollectionByCanonical(canonical: $canonical) {
+    id
+    title
+    ... on ISeriesSmartCollection {
+      seasons(first: $first, filterBy: $seasonFilterBy) {
+        nodes { id title number countEpisodes }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}
+"""
+
+# Episodes of ONE season: the web client's seasonByCanonical operation, reduced
+# to the fields the provider reads (field names and variable names unchanged;
+# the client-only `responseMetadata @client` fragment is left out).
+SEASON_EPISODES_QUERY = """
+query seasonByCanonical(
+  $canonical: String!, $seasonIndex: Int = 0, $episodesPageSize: Int = 24,
+  $episodesAfter: Cursor, $seasonFilterBy: SeasonsConnectionFilterByInput,
+  $episodesSortBy: [VideosConnectionSortByInput!],
+  $episodesFilterBy: VideosConnectionFilterByInput
+) {
+  smartCollectionByCanonical(canonical: $canonical) {
+    id
+    title
+    ... on ISeriesSmartCollection {
+      seasons(first: 1, offset: $seasonIndex, filterBy: $seasonFilterBy) {
+        nodes {
+          id title number countEpisodes
+          episodes(first: $episodesPageSize, after: $episodesAfter,
+                   sortBy: $episodesSortBy, filterBy: $episodesFilterBy) {
+            nodes {
+              id canonical title editorialDate productionYear
+              availability { fskBlocked vod { visibleTo visibleFrom endDate fsk } }
+              teaser {
+                title description
+                imageWithoutLogo { altText layouts { dim1280X720 dim768X432 dim640X720 dim384X216 original } }
+              }
+              episodeInfo { seasonNumber episodeNumber }
+              structuralMetadata { isChildrenContent }
+              streamingOptions { ad ut fskMetaCollection { id canonical title } }
+              currentMedia { nodes { ptmdTemplate ... on VodMedia { duration geoLocation } } }
+              longInfoText
+            }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
 
 class ZdfConfig:
     """
@@ -155,6 +295,7 @@ class ZdfConfig:
         self.api_token = config.get("api_token", ZdfDefaults.API_TOKEN)
         self.list_token = config.get("list_token", ZdfDefaults.LIST_TOKEN)
         self.app_id = config.get("app_id", ZdfDefaults.APP_ID)
+        self.web_app_id = config.get("web_app_id", ZdfDefaults.WEB_APP_ID)
 
     # ----- URL / query builders -----------------------------------------
     def url(self, path: str, **fmt) -> str:
@@ -169,6 +310,49 @@ class ZdfConfig:
         return {
             "operationName": ZdfDefaults.LIST_OPERATION,
             "variables": "{}",
+            "extensions": json.dumps(extensions, separators=(",", ":")),
+        }
+
+    def meta_query_params(self, collection_id: str, after, first: int) -> dict:
+        """Query string of the getMetaCollectionContent persisted-query GET."""
+        variables = {
+            "collectionId": collection_id,
+            "input": {
+                "appId": self.web_app_id,
+                "pagination": {"first": first, "after": after},
+                "user": {
+                    "abGroup": ZdfDefaults.AB_GROUP,
+                    "userSegment": ZdfDefaults.USER_SEGMENT,
+                },
+                "tabId": None,
+            },
+        }
+        extensions = {
+            "clientLibrary": ZdfDefaults.CLIENT_LIBRARY,
+            "persistedQuery": {"version": 1, "sha256Hash": ZdfDefaults.META_QUERY_HASH},
+        }
+        return {
+            "operationName": ZdfDefaults.META_OPERATION,
+            "variables": json.dumps(variables, separators=(",", ":"), ensure_ascii=False),
+            "extensions": json.dumps(extensions, separators=(",", ":")),
+        }
+
+    def search_query_params(self, query: str, after, first: int) -> dict:
+        """Query string of the getSearchResults persisted-query GET."""
+        variables = {
+            "query": query,
+            "mode": ZdfDefaults.SEARCH_MODE,
+            "group": ZdfDefaults.AB_GROUP,
+            "first": first,
+            "after": after,
+        }
+        extensions = {
+            "clientLibrary": ZdfDefaults.CLIENT_LIBRARY,
+            "persistedQuery": {"version": 1, "sha256Hash": ZdfDefaults.SEARCH_QUERY_HASH},
+        }
+        return {
+            "operationName": ZdfDefaults.SEARCH_OPERATION,
+            "variables": json.dumps(variables, separators=(",", ":"), ensure_ascii=False),
             "extensions": json.dumps(extensions, separators=(",", ":")),
         }
 
