@@ -252,9 +252,15 @@ def extract_image_set(item_content: Dict, *, program_art_thumb: bool = False) ->
     ``poster``/``banner``/``square`` come from ``idsByRatio`` of the block that
     supplies ``thumb`` first, then the other block; ``clearlogo`` is ``logo``.
     """
-    image = item_content.get("image") or {}
-    second = item_content.get("secondaryImage") or {}
+    return _build_image_set(
+        item_content.get("image") or {},
+        item_content.get("secondaryImage") or {},
+        item_content.get("logo") or {},
+        program_art_thumb,
+    )
 
+
+def _build_image_set(image: Dict, second: Dict, logo: Dict, program_art_thumb: bool) -> ImageSet:
     primary, other = (second, image) if (program_art_thumb and second) else (image, second)
 
     thumb_id = _wide_id(primary) or _wide_id(other)
@@ -265,7 +271,6 @@ def extract_image_set(item_content: Dict, *, program_art_thumb: bool = False) ->
     def pick(*ratios: str) -> Optional[str]:
         return _id_for_ratios(primary, *ratios) or _id_for_ratios(other, *ratios)
 
-    logo = item_content.get("logo") or {}
     logo_id = _real_id(logo.get("id"))
 
     return ImageSet(
@@ -278,7 +283,19 @@ def extract_image_set(item_content: Dict, *, program_art_thumb: bool = False) ->
     )
 
 
-def extract_image_set_from_layout(layout: Dict) -> ImageSet:
-    """ImageSet from a full layout's ``seo.image`` (thumb only; no ratio data there)."""
-    image_id = _real_id(((layout.get("seo") or {}).get("image") or {}).get("id"))
-    return ImageSet(thumb=_url(image_id, RTLPlusDefaults.IMAGE_PARAMS))
+def extract_image_set_from_layout(layout: Dict, *, program_art_thumb: bool = True) -> ImageSet:
+    """
+    ImageSet from a full video/program layout.
+
+    ``seo.image`` is the clip's own still (episode), ``seo.parent.image`` the
+    program key art.  Like the home list of the official client, the program
+    art is the default thumbnail; the episode still is kept as ``fanart``.
+    """
+    seo = layout.get("seo") or {}
+    parent = seo.get("parent") or {}
+    return _build_image_set(
+        seo.get("image") or {},
+        parent.get("image") or {},
+        {},
+        program_art_thumb,
+    )

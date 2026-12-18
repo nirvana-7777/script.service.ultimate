@@ -1231,9 +1231,9 @@ class RTLPlusVodManager:
             episode_number=video_meta.get("episode", -1),
         )
         vod_item.description = metadata.get("description")
-        vod_item.logo_url = extract_thumbnail_from_layout(layout)
         layout_images = extract_image_set_from_layout(layout)
         vod_item.images = None if layout_images.is_empty else layout_images
+        vod_item.logo_url = layout_images.thumb or extract_thumbnail_from_layout(layout)
         vod_item.duration_seconds = video_meta.get("duration")
         vod_item.genre = parent.get("seo", "")
         vod_item.series_title = parent.get("name")
