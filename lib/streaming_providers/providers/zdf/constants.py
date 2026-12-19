@@ -98,6 +98,21 @@ class ZdfDefaults:
     SC_TEASER_QUERY_HASH = "4231625d53fcfd16fdf2a254d6391e92b33bbcdfd2583eb8b8f3028248915780"
     MOVIE_COLLECTION_TYPE = "MOVIE"
 
+    # --- Bookmarks = playback history ("Weiterschauen") ---------------------
+    # read   GET   /usage-data/user-histories/<userId>/seamless-view-entries
+    # write  PATCH /usage-data/user-histories/<userId>/playbackHistory/entries  -> 204
+    PATH_SEAMLESS = "/usage-data/user-histories/{user_id}/seamless-view-entries"
+    PATH_PLAYBACK = "/usage-data/user-histories/{user_id}/playbackHistory/entries"
+    SEAMLESS_LIMIT = 100
+    # History keeps only the video UUID (externalId). The web client resolves
+    # UUIDs with this persisted query (videosByIds), POST, appToken + app id.
+    # VERIFY: that videosByIds also answers when the smart-collection filter is empty.
+    VIDEOS_BY_IDS_OPERATION = "getNotificationsForBookmarks"
+    VIDEOS_BY_IDS_QUERY_HASH = "abf9f528fc1239d0bb06c48a041200282d561bfbcfce4ca5109a39ed65db002b"
+    VIDEOS_BY_IDS_CHUNK = 50
+    # Entries below this position are "opened and closed again" (1-3 s in real data).
+    MIN_BOOKMARK_SECONDS = 10
+
     # --- Fallback client identity (override via config, never log) --------------
     LIST_TOKEN = "aa3noh4ohz9eeboo8shiesheec9ciequ9Quah7el"
     API_TOKEN = "ahBaeMeekaiy5ohsai4bee4ki6Oopoi5quailieb"
@@ -370,6 +385,23 @@ class ZdfConfig:
             "operationName": ZdfDefaults.SC_TEASER_OPERATION,
             "variables": json.dumps({"smartCollectionId": smart_collection_id}, separators=(",", ":")),
             "extensions": json.dumps(extensions, separators=(",", ":")),
+        }
+
+    def videos_by_ids_body(self, video_ids) -> dict:
+        """POST body of the getNotificationsForBookmarks persisted query, used for videosByIds."""
+        return {
+            "operationName": ZdfDefaults.VIDEOS_BY_IDS_OPERATION,
+            "variables": {
+                "videoFilterFromSmartCollections": {
+                    "smartCollectionIdIn": [],
+                    "editorialDateAfter": "2099-01-01T00:00:00Z",   # nothing: we only want videosByIds
+                },
+                "videoIds": list(video_ids),
+            },
+            "extensions": {
+                "clientLibrary": ZdfDefaults.CLIENT_LIBRARY,
+                "persistedQuery": {"version": 1, "sha256Hash": ZdfDefaults.VIDEOS_BY_IDS_QUERY_HASH},
+            },
         }
 
     def search_query_params(self, query: str, after, first: int) -> dict:

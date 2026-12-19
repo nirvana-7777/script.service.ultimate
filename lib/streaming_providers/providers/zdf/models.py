@@ -579,3 +579,61 @@ def favorite_from_teaser(node: Dict[str, Any], entry: Dict[str, Any], provider_n
         thumbnail_url=_pick_image((node.get("teaser") or {}).get("imageWithoutLogo")),
         series_title=title or None,
     )
+
+
+# ----------------------------------------------------------------------
+# Bookmarks (playback history)
+# ----------------------------------------------------------------------
+def parse_seamless_entries(payload: Any) -> List[Dict[str, Any]]:
+    """
+    Live entries of a seamless-view-entries answer, newest first, as
+    {external_id, position, duration, updated}. Entries the user deleted and
+    malformed ones are dropped.
+    """
+    out: List[Dict[str, Any]] = []
+    for raw in (payload or {}).get("seamlessViewEntries") or []:
+        try:
+            if raw.get("deletedByUser"):
+                continue
+            out.append({
+                "external_id": raw["externalId"],
+                "position": int(raw.get("currentPosition") or 0),
+                "duration": int(raw.get("duration") or 0),
+                "updated": _parse_dt(raw.get("lastUpdate") or raw.get("eventDate")),
+            })
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return sorted(out, key=lambda e: e["updated"] or datetime.min, reverse=True)
+
+
+def parse_videos_by_ids(payload: Any) -> Dict[str, Dict[str, Any]]:
+    """{video uuid: node} of the videosByIds part of a getNotificationsForBookmarks answer."""
+    data = _raise_on_graphql_errors(payload)
+    return {
+        n["id"]: n
+        for n in (data.get("videosByIds") or [])
+        if isinstance(n, dict) and n.get("id") and n.get("canonical")
+    }
+
+
+def bookmark_from_entry(entry: Dict[str, Any], node: Dict[str, Any], provider_name: str):
+    """Bookmark for one history entry whose video node was resolved."""
+    from ...base.models.bookmark import Bookmark, ContentType as BookmarkType
+
+    content_id = vod_ids.video_id(node["canonical"])
+    updated = entry.get("updated") or datetime.now()
+    show = ((node.get("smartCollection") or {}).get("title") or "").strip() or None
+    return Bookmark(
+        bookmark_id=f"{provider_name}:{content_id}",
+        provider=provider_name,
+        content_id=content_id,
+        content_type=BookmarkType.VOD,
+        position_seconds=entry["position"],
+        duration_seconds=entry["duration"] or None,
+        last_updated=updated,
+        created_at=updated,
+        title=(node.get("title") or "").strip() or node["canonical"],
+        thumbnail_url=_pick_image((node.get("teaser") or {}).get("imageWithoutLogo")),
+        series_title=show,
+        episode_name=(node.get("title") or "").strip() or None,
+    )

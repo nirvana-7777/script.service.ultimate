@@ -3,7 +3,7 @@
 ZDF provider (live TV of ZDF, ZDFneo, ZDFinfo, 3sat, phoenix, KiKA, ARTE).
 
 Capabilities: channels and VOD (Mediathek: movies, series, genres, channels),
-favourites (Merkliste) with an OPTIONAL account.
+favourites (Merkliste) and bookmarks (Weiterschauen) with an OPTIONAL account.
 Clear HLS streams, no DRM, no EPG (the generic XMLTV path answers EPG), no
 catchup. Everything except favourites / bookmarks works anonymously and keeps
 doing so: without credentials nothing logs in.
@@ -24,6 +24,7 @@ from ...base.models.proxy_models import ProxyConfig
 from .auth import ZdfAuth
 from .channel_manager import ZdfChannelManager
 from .constants import ZdfConfig, ZdfDefaults
+from .bookmarks_manager import ZdfBookmarksManager
 from .favorites_manager import ZdfFavoritesManager
 from .vod_manager import ZdfVodManager
 
@@ -98,6 +99,14 @@ class ZdfProvider(ManagedProvider):
 
     def _build_favorites(self) -> ZdfFavoritesManager:
         return ZdfFavoritesManager(
+            http_manager=self.http_manager,
+            auth=self.auth,
+            country=self.country,
+            config=self.provider_config,
+        )
+
+    def _build_bookmarks(self) -> ZdfBookmarksManager:
+        return ZdfBookmarksManager(
             http_manager=self.http_manager,
             auth=self.auth,
             country=self.country,
