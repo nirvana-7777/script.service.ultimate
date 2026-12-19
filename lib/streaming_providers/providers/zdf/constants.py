@@ -97,6 +97,8 @@ class ZdfDefaults:
     SC_TEASER_OPERATION = "getSCTeaserDataById"
     SC_TEASER_QUERY_HASH = "4231625d53fcfd16fdf2a254d6391e92b33bbcdfd2583eb8b8f3028248915780"
     MOVIE_COLLECTION_TYPE = "MOVIE"
+    # A movie's smart collection id is "<uuid>-movie".
+    MOVIE_ID_SUFFIX = "-movie"
 
     # --- Bookmarks = playback history ("Weiterschauen") ---------------------
     # read   GET   /usage-data/user-histories/<userId>/seamless-view-entries
@@ -257,6 +259,19 @@ query VideoByCanonical($canonical: String!) {
 }
 """
 
+# The smart collection a video belongs to (its id is what the Merkliste stores;
+# for a movie it carries the "-movie" suffix). Both fields appear in the web
+# client's own GetVideoMetaByCanonical answer.
+VIDEO_SMART_COLLECTION_QUERY = """
+query VideoSmartCollection($canonical: String!) {
+  videoByCanonical(canonical: $canonical) {
+    id
+    canonical
+    smartCollection { id canonical }
+  }
+}
+"""
+
 # Seasons of a series (own query: the web client gets the list from server-side
 # rendered data). VERIFY: the API accepts this ad-hoc query text; it uses only
 # fields of the web client's own seasonByCanonical query.
@@ -397,6 +412,27 @@ class ZdfConfig:
                     "editorialDateAfter": "2099-01-01T00:00:00Z",   # nothing: we only want videosByIds
                 },
                 "videoIds": list(video_ids),
+            },
+            "extensions": {
+                "clientLibrary": ZdfDefaults.CLIENT_LIBRARY,
+                "persistedQuery": {"version": 1, "sha256Hash": ZdfDefaults.VIDEOS_BY_IDS_QUERY_HASH},
+            },
+        }
+
+    def videos_from_collections_body(self, smart_collection_ids) -> dict:
+        """
+        POST body of the getNotificationsForBookmarks persisted query used for
+        videosFromSmartCollections: the videos of the given collections. The date
+        filter is set far back so that it does not hide anything.
+        """
+        return {
+            "operationName": ZdfDefaults.VIDEOS_BY_IDS_OPERATION,
+            "variables": {
+                "videoFilterFromSmartCollections": {
+                    "smartCollectionIdIn": list(smart_collection_ids),
+                    "editorialDateAfter": "1970-01-01T00:00:00Z",
+                },
+                "videoIds": [],
             },
             "extensions": {
                 "clientLibrary": ZdfDefaults.CLIENT_LIBRARY,

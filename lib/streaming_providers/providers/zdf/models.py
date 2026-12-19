@@ -637,3 +637,40 @@ def bookmark_from_entry(entry: Dict[str, Any], node: Dict[str, Any], provider_na
         series_title=show,
         episode_name=(node.get("title") or "").strip() or None,
     )
+
+
+def is_movie_collection_id(smart_collection_id: str) -> bool:
+    return str(smart_collection_id).endswith(ZdfDefaults.MOVIE_ID_SUFFIX)
+
+
+def parse_videos_from_collections(payload: Any) -> Dict[str, Dict[str, Any]]:
+    """{smart collection id: video node} of videosFromSmartCollections (newest video per collection)."""
+    data = _raise_on_graphql_errors(payload)
+    out: Dict[str, Dict[str, Any]] = {}
+    nodes = ((data.get("videosFromSmartCollections") or {}).get("nodes")) or []
+    for node in sorted(nodes, key=lambda n: (n or {}).get("editorialDate") or "", reverse=True):
+        try:
+            sc_id = node["smartCollection"]["id"]
+            node["canonical"]
+        except (KeyError, TypeError):
+            continue
+        out.setdefault(sc_id, node)
+    return out
+
+
+def favorite_from_video(node: Dict[str, Any], entry: Dict[str, Any], provider_name: str):
+    """Favorite for a favourited MOVIE (content_id = the playable video)."""
+    from ...base.models.favorite import Favorite, FavoriteType
+
+    title = (node.get("title") or "").strip() or node["canonical"]
+    content_id = vod_ids.video_id(node["canonical"])
+    created = datetime.fromtimestamp(float(entry["eventDate"])) if entry.get("eventDate") else None
+    return Favorite(
+        favorite_id=f"{provider_name}:{content_id}",
+        provider=provider_name,
+        content_id=content_id,
+        favorite_type=FavoriteType.PROGRAM,
+        created_at=created or datetime.now(),
+        title=title,
+        thumbnail_url=_pick_image((node.get("teaser") or {}).get("imageWithoutLogo")),
+    )
