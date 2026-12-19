@@ -2,9 +2,11 @@
 """
 ZDF provider (live TV of ZDF, ZDFneo, ZDFinfo, 3sat, phoenix, KiKA, ARTE).
 
-Capabilities: channels and VOD (Mediathek: movies, series, genres, channels).
-Clear HLS streams, no account, no DRM, no EPG (the generic XMLTV path
-answers EPG), no catchup.
+Capabilities: channels and VOD (Mediathek: movies, series, genres, channels),
+favourites (Merkliste) with an OPTIONAL account.
+Clear HLS streams, no DRM, no EPG (the generic XMLTV path answers EPG), no
+catchup. Everything except favourites / bookmarks works anonymously and keeps
+doing so: without credentials nothing logs in.
 
 Known limitations:
   * Streams are geo-limited to Germany; a ProxyConfig only affects the
@@ -22,6 +24,7 @@ from ...base.models.proxy_models import ProxyConfig
 from .auth import ZdfAuth
 from .channel_manager import ZdfChannelManager
 from .constants import ZdfConfig, ZdfDefaults
+from .favorites_manager import ZdfFavoritesManager
 from .vod_manager import ZdfVodManager
 
 __all__ = ["ZdfProvider"]
@@ -30,7 +33,7 @@ __all__ = ["ZdfProvider"]
 class ZdfProvider(ManagedProvider):
     PROVIDER_LABEL: ClassVar[str] = ZdfDefaults.PROVIDER_LABEL
     PROVIDER_LOGO: ClassVar[str] = ZdfDefaults.PROVIDER_LOGO
-    SUPPORTED_AUTH_TYPES: ClassVar[List[str]] = []     # no user authentication
+    SUPPORTED_AUTH_TYPES: ClassVar[List[str]] = ["user_credentials"]   # OPTIONAL: favourites / bookmarks only
     SUPPORTED_COUNTRIES: ClassVar[List[str]] = list(ZdfDefaults.SUPPORTED_COUNTRIES)
 
     # Decision 1 (§11): clear streams, no DRM at all -> no folded DRM, no _build_drm().
@@ -64,7 +67,11 @@ class ZdfProvider(ManagedProvider):
             timeout=self.provider_config.timeout,
         )
         # 3. auth: lazy, no network here (tokens are fetched on first use)
-        self.auth = ZdfAuth(http_manager=self.http_manager, config=self.provider_config)
+        self.auth = ZdfAuth(
+            http_manager=self.http_manager,
+            config=self.provider_config,
+            credentials_loader=self._load_stored_credentials,
+        )
         # 4. caches (provider-owned, borrowed by the manager)
         self._ptmd_cache: Dict[str, Tuple[str, float]] = {}
         self._vod_ptmd_cache: Dict[str, Tuple[str, float]] = {}
@@ -88,3 +95,35 @@ class ZdfProvider(ManagedProvider):
             config=self.provider_config,
             ptmd_cache=self._vod_ptmd_cache,
         )
+
+    def _build_favorites(self) -> ZdfFavoritesManager:
+        return ZdfFavoritesManager(
+            http_manager=self.http_manager,
+            auth=self.auth,
+            country=self.country,
+            config=self.provider_config,
+        )
+
+    # ------------------------------------------------------------------
+    # Optional account
+    # ------------------------------------------------------------------
+    def _load_stored_credentials(self):
+        """Credentials from the settings store, read lazily at the first login."""
+        from ...base.settings.settings_manager import SettingsManager
+
+        manager = SettingsManager(config_dir=None, enable_kodi_integration=True)
+        try:
+            return manager.get_provider_credentials(ZdfDefaults.PROVIDER_NAME, self.country)
+        except TypeError:       # older settings manager without the country parameter
+            return manager.get_provider_credentials(ZdfDefaults.PROVIDER_NAME)
+
+    def set_user_credentials(self, username: str, password: str) -> bool:
+        """Use this account for favourites / bookmarks and log in once; True on success."""
+        from types import SimpleNamespace
+
+        self.auth.set_credentials(SimpleNamespace(username=username, password=password))
+        try:
+            self.auth.get_user_token()
+        except Exception:
+            return False
+        return True

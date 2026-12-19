@@ -82,6 +82,22 @@ class ZdfDefaults:
     # before this many seconds have passed.
     TOKEN_FETCH_BACKOFF_SECONDS = 60
 
+    # --- Optional user login (bookmarks / favourites) -----------------------
+    # Browsing and playback stay anonymous. The login is only used by the
+    # favourites (Merkliste) and, later, the playback history (bookmarks).
+    PATH_LOGIN = "/identity/login"
+    PATH_USERINFO = "/identity/userinfo"
+    PATH_USERDETAILS = "/identity/userdetails"
+    # The login answer has no expiry; the token is a JWT (``exp`` claim). This
+    # is only the fallback lifetime if the claim is missing.
+    USER_TOKEN_FALLBACK_SECONDS = 3600
+    USER_TOKEN_REFRESH_BUFFER_SECONDS = 120
+    FAVOURITE_TYPE_SMART_COLLECTION = "SMART_COLLECTION"
+    # SmartCollection teaser by id (title, canonical, images) -- persisted query.
+    SC_TEASER_OPERATION = "getSCTeaserDataById"
+    SC_TEASER_QUERY_HASH = "4231625d53fcfd16fdf2a254d6391e92b33bbcdfd2583eb8b8f3028248915780"
+    MOVIE_COLLECTION_TYPE = "MOVIE"
+
     # --- Fallback client identity (override via config, never log) --------------
     LIST_TOKEN = "aa3noh4ohz9eeboo8shiesheec9ciequ9Quah7el"
     API_TOKEN = "ahBaeMeekaiy5ohsai4bee4ki6Oopoi5quailieb"
@@ -127,6 +143,10 @@ class ZdfDefaults:
     # A video can offer several media (sign-language "DGS" variant, audio
     # description, ...); the plain one is "DEFAULT".
     VOD_MEDIA_PREFERRED = "DEFAULT"
+    # Marker of the sign-language variant in a ptmd path ("..._dgs/3"); fallback
+    # for responses that do not carry vodMediaType.
+    VOD_MEDIA_DGS = "DGS"
+    DGS_PATH_MARKER = "dgs"
     SEASONS_PAGE_SIZE = 100
     # VOD ptmd paths do not change; keep them long, but bounded.
     VOD_PTMD_CACHE_TTL = 6 * 3600.0
@@ -212,6 +232,9 @@ query VideoByCanonical($canonical: String!) {
           encryption
           liveMediaType
         }
+        ... on VodMedia {
+          vodMediaType
+        }
         id
       }
     }
@@ -266,7 +289,7 @@ query seasonByCanonical(
               episodeInfo { seasonNumber episodeNumber }
               structuralMetadata { isChildrenContent }
               streamingOptions { ad ut fskMetaCollection { id canonical title } }
-              currentMedia { nodes { ptmdTemplate ... on VodMedia { duration geoLocation } } }
+              currentMedia { nodes { ptmdTemplate ... on VodMedia { duration geoLocation vodMediaType } } }
               longInfoText
             }
             pageInfo { hasNextPage endCursor }
@@ -337,6 +360,18 @@ class ZdfConfig:
             "extensions": json.dumps(extensions, separators=(",", ":")),
         }
 
+    def sc_teaser_query_params(self, smart_collection_id: str) -> dict:
+        """Query string of the getSCTeaserDataById persisted-query GET."""
+        extensions = {
+            "clientLibrary": ZdfDefaults.CLIENT_LIBRARY,
+            "persistedQuery": {"version": 1, "sha256Hash": ZdfDefaults.SC_TEASER_QUERY_HASH},
+        }
+        return {
+            "operationName": ZdfDefaults.SC_TEASER_OPERATION,
+            "variables": json.dumps({"smartCollectionId": smart_collection_id}, separators=(",", ":")),
+            "extensions": json.dumps(extensions, separators=(",", ":")),
+        }
+
     def search_query_params(self, query: str, after, first: int) -> dict:
         """Query string of the getSearchResults persisted-query GET."""
         variables = {
@@ -396,6 +431,18 @@ class ZdfConfig:
         headers = self._base_headers()
         headers["Accept"] = ZdfDefaults.ACCEPT_PTMD
         headers["api-auth"] = f"Bearer {token}"
+        return headers
+
+    def identity_headers(self, app_token: str, user_token: Optional[str] = None) -> dict:
+        """
+        /identity/* calls. api-auth = the anonymous appToken (as in the web
+        client's login request); the user's JWT travels in ``authorization``.
+        """
+        headers = self._base_headers()
+        headers["Accept"] = ZdfDefaults.ACCEPT_PTMD     # application/vnd.de.zdf.v1.0+json
+        headers["api-auth"] = f"Bearer {app_token}"
+        if user_token:
+            headers["authorization"] = f"Bearer {user_token}"
         return headers
 
     def stream_headers(self) -> dict:

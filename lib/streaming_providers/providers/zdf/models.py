@@ -11,6 +11,7 @@ scheduled shows); `is_channel_node` is the one place that decides what counts
 as a channel.
 """
 
+import base64
 import html
 import json
 import re
@@ -103,6 +104,37 @@ def resolve_ptmd_path(template: str) -> str:
     return path
 
 
+def _is_dgs(media: Dict[str, Any]) -> bool:
+    template = (media.get("ptmdTemplate") or "").lower()
+    return (
+        media.get("vodMediaType") == ZdfDefaults.VOD_MEDIA_DGS
+        or ZdfDefaults.DGS_PATH_MARKER in template
+    )
+
+
+def pick_media(nodes: Any) -> Dict[str, Any]:
+    """
+    The plain media out of `currentMedia.nodes`.
+
+    A video can list a sign-language variant ("DGS") BEFORE the default one, so
+    "first node" is wrong. Order: explicit DEFAULT -> first untyped node that
+    does not look like DGS -> first node that does not look like DGS -> first
+    node. {} for an empty list. Live media has a single node and no
+    vodMediaType, so it is unaffected.
+    """
+    items = [m for m in nodes or [] if isinstance(m, dict)]
+    for media in items:
+        if media.get("vodMediaType") == ZdfDefaults.VOD_MEDIA_PREFERRED:
+            return media
+    for media in items:
+        if not media.get("vodMediaType") and not _is_dgs(media):
+            return media
+    for media in items:
+        if not _is_dgs(media):
+            return media
+    return items[0] if items else {}
+
+
 def ptmd_path_from_video(payload: Any) -> Optional[str]:
     """
     ptmd path from a VideoByCanonical response.
@@ -115,11 +147,12 @@ def ptmd_path_from_video(payload: Any) -> Optional[str]:
     video = data.get("videoByCanonical")
     if not video:
         return None
-    for media in (video.get("currentMedia") or {}).get("nodes") or []:
-        template = media.get("ptmdTemplate")
-        if template:
-            return resolve_ptmd_path(template)
-    return None
+    nodes = [
+        m for m in (video.get("currentMedia") or {}).get("nodes") or []
+        if isinstance(m, dict) and m.get("ptmdTemplate")
+    ]
+    media = pick_media(nodes)
+    return resolve_ptmd_path(media["ptmdTemplate"]) if media else None
 
 
 # ----------------------------------------------------------------------
@@ -307,16 +340,8 @@ def _first(items: Any) -> Dict[str, Any]:
 
 
 def _first_media(node: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    The plain media of a video. `currentMedia.nodes` may list a sign-language
-    ("DGS") variant BEFORE the default one, so the first node is not enough.
-    """
-    nodes = (node.get("currentMedia") or {}).get("nodes")
-    if isinstance(nodes, list):
-        for media in nodes:
-            if isinstance(media, dict) and media.get("vodMediaType") == ZdfDefaults.VOD_MEDIA_PREFERRED:
-                return media
-    return _first(nodes)
+    """Plain (non sign-language) media of a video node, see pick_media()."""
+    return pick_media((node.get("currentMedia") or {}).get("nodes"))
 
 
 def _ptmd_hint(content_id: str, media: Dict[str, Any]) -> PtmdHint:
@@ -491,3 +516,66 @@ def vod_item_from_episode(
         available_until=_parse_dt(vod.get("endDate")),
     )
     return item, _ptmd_hint(content_id, media)
+
+
+# ----------------------------------------------------------------------
+# User account (optional login, favourites)
+# ----------------------------------------------------------------------
+def jwt_expiry(token: str) -> Optional[float]:
+    """``exp`` (unix seconds) of a JWT, None if it has none or is not a JWT. Never verifies."""
+    try:
+        part = token.split(".")[1]
+        part += "=" * (-len(part) % 4)
+        exp = json.loads(base64.urlsafe_b64decode(part)).get("exp")
+        return float(exp) if exp else None
+    except (IndexError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def parse_login_token(payload: Any) -> str:
+    """Bearer token of a /identity/login answer; ValueError if it is not one."""
+    if not isinstance(payload, dict) or not payload.get("token"):
+        raise ValueError("login answer has no token")
+    return payload["token"]
+
+
+def parse_favourites(payload: Any) -> List[Dict[str, Any]]:
+    """SMART_COLLECTION entries ({id, type, eventDate}) of /identity/userdetails, newest first."""
+    entries = [
+        f for f in (payload or {}).get("favourites") or []
+        if isinstance(f, dict) and f.get("id")
+        and f.get("type") == ZdfDefaults.FAVOURITE_TYPE_SMART_COLLECTION
+    ]
+    return sorted(entries, key=lambda f: f.get("eventDate") or 0, reverse=True)
+
+
+def parse_sc_teaser(payload: Any) -> Dict[str, Any]:
+    """smartCollectionById node of a getSCTeaserDataById answer; LookupError if absent."""
+    data = _raise_on_graphql_errors(payload)
+    node = data.get("smartCollectionById")
+    if not node or not node.get("canonical"):
+        raise LookupError("smart collection not found")
+    return node
+
+
+def favorite_from_teaser(node: Dict[str, Any], entry: Dict[str, Any], provider_name: str):
+    """(Favorite or None) for one favourite; None for kinds without a browsable id (movies)."""
+    from ...base.models.favorite import Favorite, FavoriteType
+
+    if node.get("collectionType") == ZdfDefaults.MOVIE_COLLECTION_TYPE:
+        return None     # the teaser has no video canonical; needs a capture (see TODO)
+    title = (node.get("title") or (node.get("teaser") or {}).get("title") or "").strip()
+    created = None
+    if entry.get("eventDate"):
+        created = datetime.fromtimestamp(float(entry["eventDate"]))
+    content_id = vod_ids.series_id(node["canonical"])
+    return Favorite(
+        favorite_id=f"{provider_name}:{content_id}",
+        provider=provider_name,
+        content_id=content_id,
+        favorite_type=FavoriteType.PROGRAM,
+        created_at=created or datetime.now(),
+        title=title or node["canonical"],
+        thumbnail_url=_pick_image((node.get("teaser") or {}).get("imageWithoutLogo")),
+        series_title=title or None,
+    )
