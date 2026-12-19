@@ -365,6 +365,16 @@ class RTLPlusFavoriteManager:
             logger.error("RTL+ _call_bookmark_api: No OAuth token")
             return False
 
+        try:
+            bedrock_token = self.auth.get_bedrock_token()
+        except Exception as e:
+            logger.error(f"RTL+ _call_bookmark_api: Failed to get Bedrock token: {e}")
+            return False
+
+        if not bedrock_token:
+            logger.error("RTL+ _call_bookmark_api: No Bedrock token")
+            return False
+
         url = f"{self.cfg.users_base_url}/bookmark"
         payload = {
             "entityId": program_id,
@@ -372,11 +382,12 @@ class RTLPlusFavoriteManager:
             "subscribed": subscribed,
         }
 
-        headers = {
-            "Authorization": f"Bearer {oauth_token}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
+        # Same header set as the web client's users-API requests
+        # (authorization, x-bedrock-token, x-client-release, x-customer-name,
+        # origin, referer, user-agent), plus the PUT-specific ones.
+        headers = self.cfg.get_profiles_headers(oauth_token, bedrock_token)
+        headers["content-type"] = "application/json"
+        headers["request-timeout"] = "10000"
 
         try:
             response = self.http.put(
