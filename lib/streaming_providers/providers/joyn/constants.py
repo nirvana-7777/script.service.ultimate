@@ -11,7 +11,7 @@ Joyn provider constants - Cleaned and organized
 # The one id: directory name == registry key == provider_name == credentials key.
 PROVIDER_NAME = "joyn"
 
-JOYN_LOGO = "https://upload.wikimedia.org/wikipedia/de/thumb/7/74/Joyn_%28Streaminganbieter%29_logo.svg/2560px-Joyn_%28Streaminganbieter%29_logo.svg.png"
+JOYN_LOGO = "https://upload.wikimedia.org/wikipedia/de/thumb/7/74/Joyn_%28Streaminganbieter%29_logo.svg/1280px-Joyn_%28Streaminganbieter%29_logo.svg.png"
 
 # ============================================================================
 # Authentication - 7pass OIDC
