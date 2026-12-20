@@ -9,6 +9,7 @@ that delegates to the domain managers:
     ChannelManager     – channel discovery, entitlement, streaming-data population
     PlaybackManager    – manifest / DRM routing (live fast-path + SMIL fallback)
     VodManager         – VOD catalogue browsing
+    Magenta2FavoritesManager – Merkliste (watchlist) list / add / remove
     RecordingsManager  – nPVR recordings (list / delete / manifest)
     TimersManager      – nPVR scheduled recordings (timer CRUD)
     SmilManager        – SMIL-based manifest and DRM for VOD / recordings
@@ -25,6 +26,7 @@ from urllib.parse import quote
 
 from ...base.auth.session_manager import SessionManager
 from ...base.models import DRMConfig, StreamingChannel, Event
+from ...base.models.favorite import FavoriteType
 from ...base.models.auth import AuthState
 from ...base.models.epg_models import EPGEntry, EPGProgramDetails, PersonData
 from ...base.models.proxy_models import ProxyConfig
@@ -63,6 +65,7 @@ from .endpoint_manager import EndpointManager
 from .models import Magenta2PlaybackRestrictedException  # noqa: F401 – re-exported
 from .bookmark_ids import BookmarkIdIndex
 from .bookmarks_manager import Magenta2BookmarksManager
+from .favorites_manager import Magenta2FavoritesManager
 from .auth_bridge import AuthBridge
 
 # drm_variant vocabulary as documented by ProviderCatchupMixin — used only
@@ -93,6 +96,7 @@ class _ManagerBundle(NamedTuple):
     vod: VodManager
     recordings: RecordingsManager
     bookmarks: Magenta2BookmarksManager
+    favorites: Magenta2FavoritesManager
     timers: TimersManager
     smil: SmilManager
     channel: ChannelManager
@@ -752,6 +756,18 @@ class Magenta2Provider(StreamingProvider):
             id_index=self._bookmark_ids,
         )
 
+        # Merkliste (watchlist): reuses the VOD manager's tvhubs params/base URL
+        # and the same auth headers as the VOD endpoints.
+        favorites = Magenta2FavoritesManager(
+            http_manager=self.http_manager,
+            provider_name=self.provider_name,
+            provider_config=endpoint_manager.config,
+            auth_headers_callback=self._vod_auth_headers,
+            params_callback=vod._base_params,
+            base_url_callback=vod._base_url,
+        )
+        logger.debug("FavoritesManager constructed")
+
         recordings = RecordingsManager(
             http_manager=self.http_manager,
             provider_name=self.provider_name,
@@ -833,6 +849,7 @@ class Magenta2Provider(StreamingProvider):
             vod=vod,
             recordings=recordings,
             bookmarks=bookmarks,
+            favorites=favorites,
             timers=timers,
             smil=smil,
             channel=channel,
@@ -1264,6 +1281,26 @@ class Magenta2Provider(StreamingProvider):
 
     def delete_bookmark(self, content_id: str, **kwargs: Any) -> None:
         self._managers.bookmarks.delete_bookmark(content_id, **kwargs)
+
+    # ------------------------------------------------------------------ #
+    # Favorites (Merkliste)                                               #
+    # ------------------------------------------------------------------ #
+
+    @property
+    def implements_favorites(self) -> bool:
+        return True
+
+    def get_favorites(self, **kwargs: Any) -> Any:
+        return self._managers.favorites.get_favorites(**kwargs)
+
+    def add_favorite(self, content_id: str, favorite_type: FavoriteType = FavoriteType.PROGRAM,
+                     title: Optional[str] = None, **kwargs: Any) -> Any:
+        return self._managers.favorites.add_favorite(
+            content_id, favorite_type=favorite_type, title=title, **kwargs
+        )
+
+    def remove_favorite(self, content_id: str, **kwargs: Any) -> None:
+        self._managers.favorites.remove_favorite(content_id, **kwargs)
 
     def search_vod(
             self,
