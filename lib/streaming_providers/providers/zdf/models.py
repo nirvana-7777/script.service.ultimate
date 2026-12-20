@@ -208,6 +208,83 @@ class ZdfChannel:
 
 
 # ----------------------------------------------------------------------
+# Events (scheduled / running one-off live streams of the same list)
+# ----------------------------------------------------------------------
+def _parse_utc(value: Any) -> Optional[datetime]:
+    """ISO-8601 -> timezone-AWARE UTC (Event.__post_init__ compares with aware now)."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _first_media(node: Dict[str, Any]) -> Dict[str, Any]:
+    media = (node.get("currentMedia") or {}).get("nodes") or []
+    return media[0] if media and isinstance(media[0], dict) else {}
+
+
+def is_event_node(node: Dict[str, Any]) -> bool:
+    """
+    True for an event of the getActiveLiveStreams list: a one-off live stream
+    that is announced (``scheduledMedia.videoType == "LIVE"``) or already
+    running with a non-24/7 ptmd id. Real channels never count (they are the
+    channel list's business, so nothing is listed twice); test items are
+    hidden by ``excludeFromIndex``.
+    """
+    if not isinstance(node, dict) or node.get("excludeFromIndex"):
+        return False
+    if is_channel_node(node):
+        return False
+    scheduled = node.get("scheduledMedia")
+    if isinstance(scheduled, dict) and scheduled.get("videoType") == "LIVE":
+        return True
+    # Running event whose scheduledMedia is already gone (not seen yet; defensive).
+    return node.get("currentMediaType") == "LIVE" and bool(_first_media(node).get("ptmdTemplate"))
+
+
+@dataclass
+class ZdfEventInfo:
+    uuid: str
+    canonical: str          # content_id; playable through the channel manager's manifest path
+    title: str
+    show: Optional[str]     # smartCollection title ("Gottesdienste", "heute journal", ...)
+    genre: Optional[str]    # tracking target_genre ("Sport", "Nachrichten", ...)
+    start: Optional[datetime]
+    end: Optional[datetime]
+    is_live: bool           # the API says the stream is playing right now
+    ptmd_path: Optional[str] = None     # only once the event runs
+
+    @classmethod
+    def from_api_response(cls, node: Dict[str, Any]) -> "ZdfEventInfo":
+        scheduled = node.get("scheduledMedia") if isinstance(node.get("scheduledMedia"), dict) else {}
+        media = _first_media(node)
+        teaser_title = ((node.get("teaser") or {}).get("title") or "").strip()
+        title = teaser_title or (node.get("title") or "").strip() or node["canonical"]
+        show = (((node.get("smartCollection") or {}).get("title")) or "").strip() or None
+        click = (((node.get("tracking") or {}).get("piano") or {}).get("click")) or {}
+        # editorialDate is the planned start (availableFrom has a few minutes of lead-in);
+        # editorialStop the planned end (availableTo has a trailing buffer).
+        start = _parse_utc(node.get("editorialDate")) or _parse_utc(scheduled.get("availableFrom")) \
+            or _parse_utc(media.get("start"))
+        end = _parse_utc(scheduled.get("editorialStop")) or _parse_utc(scheduled.get("availableTo"))
+        template = media.get("ptmdTemplate")
+        return cls(
+            uuid=node["id"],
+            canonical=node["canonical"],
+            title=title,
+            show=show if show and show.lower() not in title.lower() else None,
+            genre=click.get("target_genre") or None,
+            start=start,
+            end=end,
+            is_live=node.get("currentMediaType") == "LIVE" and bool(template),
+            ptmd_path=resolve_ptmd_path(template) if template else None,
+        )
+
+
+# ----------------------------------------------------------------------
 # Playout (PTMD)
 # ----------------------------------------------------------------------
 def _attr(attributes: Dict[str, Any], name: str) -> Optional[str]:
@@ -298,10 +375,10 @@ _BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _MOVIE = "MOVIE"
 
 
-def _pick_image(image: Any) -> Optional[str]:
+def _pick_image(image: Any, order: Optional[Tuple[str, ...]] = None) -> Optional[str]:
     """Best URL of an ImagePropertyConnection ({"layouts": {...}}), or None."""
     layouts = (image or {}).get("layouts") or {}
-    for key in ZdfDefaults.IMAGE_LAYOUT_ORDER:
+    for key in order or ZdfDefaults.IMAGE_LAYOUT_ORDER:
         if layouts.get(key):
             return layouts[key]
     return None

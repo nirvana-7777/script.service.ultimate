@@ -2,7 +2,7 @@
 """
 ZDF provider (live TV of ZDF, ZDFneo, ZDFinfo, 3sat, phoenix, KiKA, ARTE).
 
-Capabilities: channels and VOD (Mediathek: movies, series, genres, channels),
+Capabilities: channels, events (announced / running one-off live streams) and VOD (Mediathek: movies, series, genres, channels),
 favourites (Merkliste) and bookmarks (Weiterschauen) with an OPTIONAL account.
 Clear HLS streams, no DRM, no EPG (the generic XMLTV path answers EPG), no
 catchup. Everything except favourites / bookmarks works anonymously and keeps
@@ -17,13 +17,16 @@ Known limitations:
     list_token / app_id) are only the fallback if that fetch fails.
 """
 
+from datetime import datetime
 from typing import ClassVar, Dict, List, Optional, Tuple
 
 from ...base.managed_provider import ManagedProvider
+from ...base.models import Event
 from ...base.models.proxy_models import ProxyConfig
 from .auth import ZdfAuth
 from .channel_manager import ZdfChannelManager
 from .constants import ZdfConfig, ZdfDefaults
+from .event_manager import ZdfEventManager
 from .bookmarks_manager import ZdfBookmarksManager
 from .favorites_manager import ZdfFavoritesManager
 from .vod_manager import ZdfVodManager
@@ -76,6 +79,14 @@ class ZdfProvider(ManagedProvider):
         # 4. caches (provider-owned, borrowed by the manager)
         self._ptmd_cache: Dict[str, Tuple[str, float]] = {}
         self._vod_ptmd_cache: Dict[str, Tuple[str, float]] = {}
+        # 4b. events: not a ManagedProvider manager (no ABC), owned and used directly
+        self.event_manager = ZdfEventManager(
+            http_manager=self.http_manager,
+            auth=self.auth,
+            country=self.country,
+            config=self.provider_config,
+            ptmd_cache=self._ptmd_cache,
+        )
         # 5. managers -- must be the last line
         self._init_managers()
 
@@ -111,6 +122,21 @@ class ZdfProvider(ManagedProvider):
             auth=self.auth,
             country=self.country,
             config=self.provider_config,
+        )
+
+    # ------------------------------------------------------------------
+    # Events (one-off live streams; played through the channel manifest path)
+    # ------------------------------------------------------------------
+    def get_events(
+        self,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        **kwargs,
+    ) -> List[Event]:
+        return self.event_manager.get_events(
+            start_time=start_time,
+            end_time=end_time,
+            force_refresh=kwargs.get("force_refresh", False),
         )
 
     # ------------------------------------------------------------------

@@ -115,6 +115,15 @@ class ZdfDefaults:
     # Entries below this position are "opened and closed again" (1-3 s in real data).
     MIN_BOOKMARK_SECONDS = 10
 
+    # --- Events ---------------------------------------------------------------
+    # Events come from the SAME getActiveLiveStreams list as the channels (it
+    # reaches weeks ahead, e.g. into the next Vierschanzentournee): everything
+    # that is not a 24/7 channel but announced / running as LIVE. The list has no
+    # pictures, so they are resolved in ONE videosByIds request per chunk.
+    EVENT_LIST_TTL = 60.0
+    EVENT_IMAGE_CACHE_MAX = 500
+    EVENT_IMAGE_LAYOUT_ORDER = ("dim768X432", "dim1280X720", "dim640X720", "dim384X216", "original")
+
     # --- Fallback client identity (override via config, never log) --------------
     LIST_TOKEN = "aa3noh4ohz9eeboo8shiesheec9ciequ9Quah7el"
     API_TOKEN = "ahBaeMeekaiy5ohsai4bee4ki6Oopoi5quailieb"
