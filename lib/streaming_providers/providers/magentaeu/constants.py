@@ -20,9 +20,9 @@ SUPPORTED_COUNTRIES = ["hr", "pl", "me", "at", "hu"]
 # Default country
 DEFAULT_COUNTRY = "at"
 
-MAX_TV_LOGO = "https://www.lyngsat.com/logo/corp/mm/max-tv-hr.png"
-MAGENTA_TV_PL_LOGO = "https://magentatv.pl/client/assets/6700c91b4408a2abe2a4.webp"
-MAGENTA_TV_AT_LOGO = "https://m.media-amazon.com/images/I/51XY6Cq3ANL.png"
+MAX_TV_LOGO = "https://mojmaxtv.hrvatskitelekom.hr/assets/51751e802885bd9ccf66.png"
+MAGENTA_TV_PL_LOGO = "https://magentatv.pl/assets/images/logo-pl-Br6NvQsz.webp"
+MAGENTA_TV_AT_LOGO = "https://tv.magenta.at/assets/773d7f4055d15e4a1b7e.webp"
 
 # Country-specific configuration
 #
