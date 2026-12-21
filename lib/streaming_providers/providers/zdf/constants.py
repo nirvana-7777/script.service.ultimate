@@ -122,6 +122,7 @@ class ZdfDefaults:
     # pictures, so they are resolved in ONE videosByIds request per chunk.
     EVENT_LIST_TTL = 60.0
     EVENT_IMAGE_CACHE_MAX = 500
+    CHANNEL_IMAGE_LAYOUT_ORDER = ("dim384X216", "dim768X432", "original")
     EVENT_IMAGE_LAYOUT_ORDER = ("dim768X432", "dim1280X720", "dim640X720", "dim384X216", "original")
 
     # --- Fallback client identity (override via config, never log) --------------
@@ -140,6 +141,8 @@ class ZdfDefaults:
     ACCEPT_PTMD = "application/vnd.de.zdf.v1.0+json"
     ACCEPT_LANGUAGE = "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7"
     TIMEOUT = 30
+    # Logos must not hold up the channel list.
+    LOGO_TIMEOUT = 5
 
     # --- Caches --------------------------------------------------------
     # canonical -> resolved ptmd path (filled by get_channels, so most zaps

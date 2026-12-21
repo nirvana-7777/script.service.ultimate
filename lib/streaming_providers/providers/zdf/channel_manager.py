@@ -30,6 +30,7 @@ from ...base.utils.logger import logger
 from ...base.utils.transport import transport_errors
 from . import vod_ids
 from .constants import VIDEO_BY_CANONICAL_QUERY, ZdfDefaults
+from .images import ZdfImageResolver
 from .models import (
     ZdfChannel,
     ZdfPlayout,
@@ -58,6 +59,10 @@ class ZdfChannelManager(ChannelManager):
         )
         # Provider-owned dict, borrowed by reference: canonical -> (ptmd path, ts).
         self._ptmd_cache = ptmd_cache if ptmd_cache is not None else {}
+        self._images = ZdfImageResolver(
+            http_manager=http_manager, auth=auth, config=config,
+            timeout=ZdfDefaults.LOGO_TIMEOUT,
+        )
 
     def handles_content_id(self, content_id: str) -> bool:
         # Live ids are bare canonicals; every VOD id is prefixed (vod_ids.py).
@@ -109,6 +114,14 @@ class ZdfChannelManager(ChannelManager):
             seen.add(channel.canonical)
             self._ptmd_cache[channel.canonical] = (channel.ptmd_path, now)
             channels.append(channel)
+        logos = self._images.resolve(
+            [c.uuid for c in channels], ZdfDefaults.CHANNEL_IMAGE_LAYOUT_ORDER
+        )
+        for c in channels:
+            c.logo_url = logos.get(c.uuid)
+        missing = [c.name for c in channels if not c.logo_url]
+        if missing:
+            logger.warning(f"{_PROVIDER}: no logo for {', '.join(missing)}")
         return [c.to_channel(ZdfDefaults.PROVIDER_NAME) for c in channels]
 
     def clear_ptmd_cache(self) -> None:

@@ -19,14 +19,12 @@ shared ptmd cache so that starting them needs no extra request.
 Not a ManagedProvider manager (the base has no event ABC): the provider
 exposes ``get_events`` and delegates here.
 
-Pictures: the list has none. They are resolved with the videosByIds
-persisted query (the one the bookmarks use) in one request per 50 events,
+Pictures: the list has none. ``ZdfImageResolver`` (images.py) looks them up,
 best effort -- a failure leaves ``logo_url`` empty and never fails the list.
 """
 
 import threading
 import time
-from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -36,12 +34,11 @@ from ...base.models.event import EventStatus
 from ...base.utils.logger import logger
 from ...base.utils.transport import transport_errors
 from .constants import ZdfDefaults
+from .images import ZdfImageResolver
 from .models import (
     ZdfEventInfo,
-    _pick_image,
     extract_video_nodes,
     is_event_node,
-    parse_videos_by_ids,
 )
 
 _PROVIDER = ZdfDefaults.PROVIDER_LABEL
@@ -72,7 +69,7 @@ class ZdfEventManager:
         self._ptmd_cache = ptmd_cache if ptmd_cache is not None else {}
         self._lock = threading.Lock()
         self._list: Optional[Tuple[float, List[ZdfEventInfo]]] = None
-        self._images: "OrderedDict[str, Optional[str]]" = OrderedDict()    # uuid -> url / None
+        self._images = ZdfImageResolver(http_manager=http_manager, auth=auth, config=config)
 
     # ------------------------------------------------------------------
     def _send(self, send: Callable[[], Any]) -> Any:
@@ -122,33 +119,6 @@ class ZdfEventManager:
         return infos
 
     # ------------------------------------------------------------------
-    def _resolve_images(self, uuids: List[str]) -> None:
-        """Best effort: fill the picture cache for every uuid not known yet."""
-        with self._lock:
-            todo = [u for u in uuids if u not in self._images]
-        size = ZdfDefaults.VIDEOS_BY_IDS_CHUNK
-        for i in range(0, len(todo), size):
-            chunk = todo[i:i + size]
-            try:
-                resp = self.http_manager.post(
-                    self.config.url(ZdfDefaults.PATH_GRAPHQL),
-                    json=self.config.videos_by_ids_body(chunk),
-                    headers=self.auth.build_list_headers(),
-                    operation="api",
-                )
-                nodes = parse_videos_by_ids(resp.json())
-            except Exception as exc:    # pictures are decoration, never fail the list
-                logger.warning(f"{_PROVIDER}: event pictures unavailable: {exc!r}")
-                return
-            with self._lock:
-                for uuid in chunk:
-                    node = nodes.get(uuid) or {}
-                    image = ((node.get("teaser") or {}).get("imageWithoutLogo"))
-                    self._images[uuid] = _pick_image(image, ZdfDefaults.EVENT_IMAGE_LAYOUT_ORDER)
-                while len(self._images) > ZdfDefaults.EVENT_IMAGE_CACHE_MAX:
-                    self._images.popitem(last=False)
-
-    # ------------------------------------------------------------------
     @staticmethod
     def _status(info: ZdfEventInfo, now: datetime) -> EventStatus:
         if info.is_live:
@@ -186,13 +156,12 @@ class ZdfEventManager:
                 continue
             selected.append((info, status))
 
-        if selected:
-            self._resolve_images([info.uuid for info, _ in selected])
+        logos = self._images.resolve(
+            [info.uuid for info, _ in selected], ZdfDefaults.EVENT_IMAGE_LAYOUT_ORDER
+        )
 
         events: List[Event] = []
         for info, status in selected:
-            with self._lock:
-                logo = self._images.get(info.uuid)
             events.append(Event(
                 name=info.title,
                 content_id=info.canonical,
@@ -200,7 +169,7 @@ class ZdfEventManager:
                 start_time=info.start,
                 end_time=info.end,
                 status=status,
-                logo_url=logo,
+                logo_url=logos.get(info.uuid),
                 genre=info.genre,
                 subtitle=info.show,
                 channel=None,

@@ -184,6 +184,8 @@ class ZdfChannel:
     name: str
     ptmd_path: str          # resolved, ready for config.url()
     geo_location: Optional[str] = None
+    uuid: str = ""          # video id, only used to look up the logo
+    logo_url: Optional[str] = None
 
     @classmethod
     def from_api_response(cls, node: Dict[str, Any]) -> "ZdfChannel":
@@ -195,6 +197,7 @@ class ZdfChannel:
             name=name,
             ptmd_path=resolve_ptmd_path(media["ptmdTemplate"]),
             geo_location=media.get("geoLocation"),
+            uuid=node.get("id") or "",
         )
 
     def to_channel(self, provider_name: str) -> Channel:
@@ -204,6 +207,7 @@ class ZdfChannel:
             name=self.name, channel_id=self.canonical, provider=provider_name
         )
         channel.catchup_hours = 0   # set only when catchup is really offered
+        channel.logo_url = self.logo_url
         return channel
 
 
