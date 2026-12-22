@@ -52,12 +52,12 @@ DEVICE_IDS = {
 # HTTP Headers & User Agent
 # ============================================================================
 
-# Chrome 154 — matches the current reference web client.
+# Chrome 159 — matches the current reference web client.
 # The User-Agent AND the client hints (sec-ch-ua*) are derived from the same
 # values: the Cloudflare WAF in front of 7pass / the license host compares them,
 # and a UA that says "Chrome 154 / Windows" next to hints that say "Chrome 153 /
 # macOS" is a classic bot signature. Bump JOYN_BROWSER_MAJOR, nothing else.
-JOYN_BROWSER_MAJOR = "154"
+JOYN_BROWSER_MAJOR = "159"
 JOYN_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     f"(KHTML, like Gecko) Chrome/{JOYN_BROWSER_MAJOR}.0.0.0 Safari/537.36"
@@ -67,7 +67,7 @@ JOYN_SEC_CH_UA = (
     f'"Chromium";v="{JOYN_BROWSER_MAJOR}"'
 )
 JOYN_SEC_CH_UA_PLATFORM = '"Windows"'
-JOYN_CLIENT_VERSION = "5.1592.3"
+JOYN_CLIENT_VERSION = "5.1598.0"
 DEFAULT_PLATFORM = "web"
 
 # Base authentication headers (without dynamic values)
@@ -127,6 +127,9 @@ GRAPHQL_QUERY_HASHES = {
     # independently from live traffic like the hashes above, so keep an eye on
     # this if Joyn ever rotates persisted-query hashes.
     "SEARCH":               "bb2bab6cbe17321d7eddd5006e7f40765faedd79790b193a59d83f4640694856",
+
+    # --- Merkliste (captured from the web client, DE, 5.1598.0) ---
+    "LANE_BOOKMARK":        "7a15f636106535ea73d0cf6dff0c868ff63d49b273cef76220842064d5fd7247",
 }
 
 GRAPHQL_OPERATIONS = {
@@ -148,6 +151,28 @@ GRAPHQL_OPERATIONS = {
     "PLAYABLE_ASSET":       "PlayableAssetWithToken",
     # Legacy const.py names this operation "SearchQ", not "Search".
     "SEARCH":               "SearchQ",
+    "LANE_BOOKMARK":        "LaneBookmark",
+}
+
+# Block id of the Merkliste lane, captured on joyn.de. It is a CMS id: if Joyn
+# changes it (or AT/CH use another one), listing fails with an error.
+BOOKMARK_LANE_BLOCK_ID = "267024:6c492d0fd390d8ac497259c5d3cc9178"
+
+# Mutations are POSTed with their query text (no persisted-query hash).
+# Captured from the web client; the add selection is trimmed to id/__typename.
+GRAPHQL_MUTATIONS = {
+    "ADD_BOOKMARK": (
+        "AddBookmarkItem",
+        "addBookmarkItem",
+        "mutation AddBookmarkItem($id: ID!) {\n  addBookmarkItem(id: $id) {\n"
+        "    __typename\n    id\n  }\n}\n",
+    ),
+    "REMOVE_BOOKMARK": (
+        "RemoveBookmarkItem",
+        "removeBookmarkItem",
+        "mutation RemoveBookmarkItem($id: ID!) {\n  removeBookmarkItem(id: $id) {\n"
+        "    __typename\n    id\n  }\n}\n",
+    ),
 }
 
 # Base GraphQL headers (the shared header set without the per-call additions

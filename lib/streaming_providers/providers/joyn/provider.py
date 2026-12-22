@@ -41,6 +41,7 @@ from .channel_manager import JoynChannelManager
 from .config import JoynConfig
 from .constants import JOYN_LOGO, PROVIDER_NAME, SUPPORTED_COUNTRIES
 from .entitlement import JoynEntitlement
+from .favorites_manager import JoynFavoritesManager
 from .session import JoynSession
 from .vod_manager import JoynVodManager
 from .epg_manager import JoynEpgManager
@@ -183,6 +184,16 @@ class JoynProvider(ManagedProvider):
             auth=self.auth,
             country=self.country,
             config=self.provider_config,
+        )
+
+    def _build_favorites(self):
+        return JoynFavoritesManager(
+            http_manager=self.http_manager,
+            auth=self.auth,
+            country=self.country,
+            config=self.provider_config,
+            authenticator=self.authenticator,
+            vod=self.vod,
         )
 
     # No _build_catchup: Joyn does not have it. A provider

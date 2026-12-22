@@ -25,6 +25,16 @@ from .constants import (
 )
 
 
+def build_mutation_url(operation_name: str) -> str:
+    """URL for a POSTed mutation: the query travels in the body, not as a hash."""
+    query_string = urllib.parse.urlencode({
+        "operationName": operation_name,
+        "enable_user_location": "true",
+        "watch_assistant_variant": "true",
+    })
+    return f"{JOYN_GRAPHQL_BASE_URL}?{query_string}"
+
+
 def build_url(operation_key: str, variables: Optional[Dict[str, Any]] = None) -> str:
     """
     Build a persisted-query URL.

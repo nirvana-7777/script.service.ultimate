@@ -84,7 +84,7 @@ def setup_favorites_routes(app, manager, service):
             response.status = 500
             return {"error": "Internal server error", "message": str(e), "provider": provider}
 
-    @app.route("/api/providers/<provider>/favorites/<content_id>", method="GET")
+    @app.route("/api/providers/<provider>/favorites/<content_id:path>", method="GET")
     def get_provider_favorite(provider, content_id):
         """
         Check if a specific content ID is favorited.
@@ -139,7 +139,7 @@ def setup_favorites_routes(app, manager, service):
             response.status = 500
             return {"error": "Internal server error", "message": str(e), "provider": provider}
 
-    @app.route("/api/providers/<provider>/favorites/<content_id>", method="POST")
+    @app.route("/api/providers/<provider>/favorites/<content_id:path>", method="POST")
     def add_provider_favorite(provider, content_id):
         """
         Add a favorite.
@@ -244,7 +244,7 @@ def setup_favorites_routes(app, manager, service):
                 "content_id": content_id,
             }
 
-    @app.route("/api/providers/<provider>/favorites/<content_id>", method="DELETE")
+    @app.route("/api/providers/<provider>/favorites/<content_id:path>", method="DELETE")
     def remove_provider_favorite(provider, content_id):
         """
         Remove a favorite.

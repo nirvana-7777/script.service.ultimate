@@ -159,6 +159,8 @@ class JoynVodManager(VodManager):
         # clear_cache(), which the provider calls from set_user_credentials
         # (if/when that exists).
         self._cache: Dict[str, Dict[str, Any]] = {}
+        # content id as listed (series path, movie video id) -> asset id
+        self._bookmark_ids: Dict[str, str] = {}
         self._cache_ttl: int = 300
 
         self._user_state: Optional[Dict[str, Any]] = None
@@ -187,6 +189,20 @@ class JoynVodManager(VodManager):
     # ========================================================================
     # CACHING
     # ========================================================================
+
+    def bookmark_id(self, content_id: str) -> Optional[str]:
+        """
+        Asset id (what the Merkliste stores) for a content id this manager
+        handed out: series are listed by path, movies by video id (a_...).
+        None if the item has not been listed since the process started.
+        """
+        # Asset ids pass through; series can be d_... as well as b_...
+        if content_id.startswith(("b_", "d_")):
+            return content_id
+        return self._bookmark_ids.get(content_id)
+
+    def remember_bookmark_id(self, content_id: str, asset_id: str) -> None:
+        self._bookmark_ids[content_id] = asset_id
 
     def clear_cache(self) -> None:
         """Called by the provider when credentials change."""
@@ -936,6 +952,9 @@ class JoynVodManager(VodManager):
         title = asset.get("title", "Unknown")
         path = asset.get("path", "")
 
+        if typename == "Series" and path and asset_id:
+            self._bookmark_ids[path] = asset_id
+
         if typename == "Series":
             return VodCategory(
                 content_id=path or asset_id,
@@ -1005,6 +1024,10 @@ class JoynVodManager(VodManager):
 
         asset_id = asset.get("id", "")
         title = asset.get("title", "Unknown")
+
+        video_id = (asset.get("video") or {}).get("id")
+        if video_id and asset_id:
+            self._bookmark_ids[video_id] = asset_id
 
         image_url = (
             asset.get("primaryImage", {}).get("url")
