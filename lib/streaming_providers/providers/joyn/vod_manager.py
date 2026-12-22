@@ -57,6 +57,7 @@ from ...base.utils.transport import transport_errors
 from ...base.vod import VodPage
 from .drm import build_widevine_config
 from .ids import is_vod_id
+from .images import extract_image_set
 from .signing import build_signature, create_video_payload, video_config_fingerprint
 from .graphql import build_url
 from .constants import (
@@ -959,8 +960,7 @@ class JoynVodManager(VodManager):
             return VodCategory(
                 content_id=path or asset_id,
                 name=title,
-                logo_url=asset.get("primaryImage", {}).get("url")
-                          or asset.get("iconicImage", {}).get("url"),
+                images=extract_image_set(asset),
                 description=asset.get("description", ""),
                 provider="joyn",
                 fetch_url=path or asset_id,
@@ -985,8 +985,7 @@ class JoynVodManager(VodManager):
             return VodCategory(
                 content_id=asset_id,
                 name=name,
-                logo_url=asset.get("primaryImage", {}).get("url")
-                          or asset.get("iconicImage", {}).get("url"),
+                images=extract_image_set(asset),
                 description=title,
                 provider="joyn",
                 fetch_url=asset_id,
@@ -1029,11 +1028,6 @@ class JoynVodManager(VodManager):
         if video_id and asset_id:
             self._bookmark_ids[video_id] = asset_id
 
-        image_url = (
-            asset.get("primaryImage", {}).get("url")
-            or asset.get("heroPortrait", {}).get("url")
-            or asset.get("iconicImage", {}).get("url")
-        )
         genres = [g.get("name", "") for g in asset.get("genres", []) if g.get("name")]
         min_age = asset.get("ageRating", {}).get("minAge")
         license_types = asset.get("licenseTypes", [])
@@ -1047,7 +1041,7 @@ class JoynVodManager(VodManager):
             name=title,
             content_id=content_id,
             provider="joyn",
-            logo_url=image_url,
+            images=extract_image_set(asset),
             mode=StreamingMode.VOD,
             content_type=ContentType.MOVIE,
             description=asset.get("description", ""),
@@ -1094,7 +1088,7 @@ class JoynVodManager(VodManager):
             content_type=ContentType.SERIES,
             description=description,
             country=self.country,
-            logo_url=asset.get("primaryImage", {}).get("url"),
+            images=extract_image_set(asset),
             duration_seconds=video_data.get("duration"),
             genres=genres or None,
             genre=genres[0] if genres else None,

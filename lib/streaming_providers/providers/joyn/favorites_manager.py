@@ -27,6 +27,7 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .graphql import build_mutation_url, build_url
+from .images import extract_image_set
 
 
 class JoynFavoritesManager(FavoritesManager):
@@ -80,9 +81,10 @@ class JoynFavoritesManager(FavoritesManager):
             content_id = asset["path"]
             # Lets remove work on the path without a prior VOD listing.
             self._vod.remember_bookmark_id(content_id, asset_id)
+        images = extract_image_set(asset)
         return Favorite.create(
             PROVIDER_NAME, content_id, FavoriteType.PROGRAM, title,
-            thumbnail_url=(asset.get("primaryImage") or {}).get("url"),
+            thumbnail_url=images.thumb if images else None,
             series_title=title if is_series else None,
         )
 
