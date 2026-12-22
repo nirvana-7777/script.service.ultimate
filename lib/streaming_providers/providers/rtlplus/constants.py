@@ -84,6 +84,7 @@ class RTLPlusDefaults:
     # Role-specific variants: the signature covers the params, and scale_crop
     # crops to width x height, so each aspect ratio needs matching dimensions.
     IMAGE_PARAMS_POSTER = "auto=webp&blur=0&fit=scale_crop&height=900&interlace=1&optimize=high&width=600"
+    IMAGE_PARAMS_POSTER_3_4 = "auto=webp&blur=0&fit=scale_crop&height=800&interlace=1&optimize=high&width=600"
     IMAGE_PARAMS_BANNER = "auto=webp&blur=0&fit=scale_crop&height=360&interlace=1&optimize=high&width=1080"
     IMAGE_PARAMS_SQUARE = "auto=webp&blur=0&fit=scale_crop&height=720&interlace=1&optimize=high&width=720"
     # Generic filler IDs seen in idsByRatio for ratios without real artwork

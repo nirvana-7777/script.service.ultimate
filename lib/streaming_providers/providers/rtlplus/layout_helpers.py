@@ -232,6 +232,22 @@ def _url(image_id: Optional[str], params: str) -> Optional[str]:
     return build_image_url(image_id, params) if image_id else None
 
 
+def _poster_url(second: Dict, image: Dict) -> Optional[str]:
+    """
+    Portrait poster, from the program art first: the portrait entry of an
+    episode still is only a crop of the 16:9 frame.
+    """
+    for block in (second, image):
+        for ratio, params in (
+            ("2:3", RTLPlusDefaults.IMAGE_PARAMS_POSTER),
+            ("3:4", RTLPlusDefaults.IMAGE_PARAMS_POSTER_3_4),
+        ):
+            image_id = _id_for_ratios(block, ratio)
+            if image_id:
+                return build_image_url(image_id, params)
+    return None
+
+
 def extract_image_set(item_content: Dict, *, program_art_thumb: bool = False) -> ImageSet:
     """
     Build an ``ImageSet`` from a Bedrock block item's ``itemContent``.
@@ -249,7 +265,7 @@ def extract_image_set(item_content: Dict, *, program_art_thumb: bool = False) ->
     default, ``thumb`` is the episode still and the program art becomes
     ``fanart``.  Nothing is dropped either way.
 
-    ``poster``/``banner``/``square`` come from ``idsByRatio`` of the block that
+    ``poster`` prefers the program art; ``banner``/``square`` come from ``idsByRatio`` of the block that
     supplies ``thumb`` first, then the other block; ``clearlogo`` is ``logo``.
     """
     return _build_image_set(
@@ -276,7 +292,7 @@ def _build_image_set(image: Dict, second: Dict, logo: Dict, program_art_thumb: b
     return ImageSet(
         thumb=_url(thumb_id, RTLPlusDefaults.IMAGE_PARAMS),
         fanart=_url(fanart_id, RTLPlusDefaults.IMAGE_PARAMS),
-        poster=_url(pick("2:3", "3:4"), RTLPlusDefaults.IMAGE_PARAMS_POSTER),
+        poster=_poster_url(second, image),
         banner=_url(pick("3:1"), RTLPlusDefaults.IMAGE_PARAMS_BANNER),
         square=_url(pick("1:1"), RTLPlusDefaults.IMAGE_PARAMS_SQUARE),
         clearlogo=_url(logo_id, RTLPlusDefaults.IMAGE_PARAMS),
