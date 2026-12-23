@@ -5,8 +5,8 @@ Joyn favourites ("Merkliste"; "bookmark items" in Joyn's API -- not to be
 confused with this backend's bookmarks, which are resume positions).
 
 add / remove are GraphQL mutations taking the ASSET id (b_... or d_...). Listing is the
-persisted query LaneBookmark. Series are returned with their path as content id
-(as in the VOD tree), movies with their asset id.
+persisted query LaneBookmark. Series are returned with their path as content id,
+movies with their video id (both as in the VOD tree).
 
 Needs a user login; the anonymous token has no Merkliste.
 """
@@ -81,6 +81,9 @@ class JoynFavoritesManager(FavoritesManager):
             content_id = asset["path"]
             # Lets remove work on the path without a prior VOD listing.
             self._vod.remember_bookmark_id(content_id, asset_id)
+        elif asset.get("__typename") == "Movie":
+            # The list has no video id, but the VOD tree knows movies by it.
+            content_id = self._vod.movie_video_id(asset_id, asset.get("path")) or asset_id
         images = extract_image_set(asset)
         return Favorite.create(
             PROVIDER_NAME, content_id, FavoriteType.PROGRAM, title,

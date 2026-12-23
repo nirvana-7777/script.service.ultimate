@@ -117,3 +117,25 @@ def test_series_with_d_id():
         {"__typename": "Series", "id": "d_pjh5tvdmc8v", "title": "Monk",
          "path": "/serien/monk"}]}}}
     assert [f.content_id for f in favorites.get_favorites()] == ["/serien/monk"]
+
+
+def test_listed_movie_gets_the_video_id_of_the_vod_tree(monkeypatch):
+    # LaneBookmark names a movie by asset id and path only.
+    favorites, vod, http = make({"data": {"bookmarks": {"totalCount": 1}, "block": {"assets": [
+        {"__typename": "Movie", "id": "b_p4geuyjpvo5", "title": "Tatsächlich Liebe",
+         "path": "/filme/tatsaechlich-liebe"}]}}})
+    lookups = []
+    monkeypatch.setattr(vod, "get_playable_asset",
+                        lambda i, **kw: lookups.append(i) or {"video": {"id": "a_tl"}})
+    assert [f.content_id for f in favorites.get_favorites()] == ["a_tl"]
+    favorites.get_favorites()
+    assert lookups == ["b_p4geuyjpvo5"]  # looked up once
+
+    opened = []
+    monkeypatch.setattr(vod, "_get_movie_items_fallback", lambda path, *a, **kw: opened.append(path) or [])
+    vod.get_vod_category("a_tl")
+    assert opened == ["/filme/tatsaechlich-liebe"]
+
+    http.body = {"data": {"removeBookmarkItem": {"id": "b_p4geuyjpvo5"}}}
+    favorites.remove_favorite("a_tl")
+    assert http.calls[-1][1]["json_data"]["variables"] == {"id": "b_p4geuyjpvo5"}

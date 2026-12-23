@@ -162,6 +162,9 @@ class JoynVodManager(VodManager):
         self._cache: Dict[str, Dict[str, Any]] = {}
         # content id as listed (series path, movie video id) -> asset id
         self._bookmark_ids: Dict[str, str] = {}
+        # Merkliste movies: asset id <-> video id (stable), video id -> path
+        self._video_ids: Dict[str, str] = {}
+        self._movie_paths: Dict[str, str] = {}
         self._cache_ttl: int = 300
 
         self._user_state: Optional[Dict[str, Any]] = None
@@ -204,6 +207,26 @@ class JoynVodManager(VodManager):
 
     def remember_bookmark_id(self, content_id: str, asset_id: str) -> None:
         self._bookmark_ids[content_id] = asset_id
+
+    def movie_video_id(self, asset_id: str, path: Optional[str] = None) -> Optional[str]:
+        """
+        Video id (a_...) of a movie the Merkliste lists by asset id (b_...):
+        the id the VOD tree uses. None if it cannot be resolved right now.
+        """
+        video_id = self._video_ids.get(asset_id)
+        if not video_id:
+            try:
+                video_id = self._resolve_video_id(asset_id)
+            except Exception as exc:
+                logger.warning(f"Joyn: no video id for {asset_id}: {exc}")
+                return None
+            if not video_id:
+                return None
+            self._video_ids[asset_id] = video_id
+        self._bookmark_ids[video_id] = asset_id
+        if path:
+            self._movie_paths[video_id] = path
+        return video_id
 
     def clear_cache(self) -> None:
         """Called by the provider when credentials change."""
@@ -852,6 +875,10 @@ class JoynVodManager(VodManager):
         # 3. Season ids
         if self._is_season_id(content_id):
             return self._get_season_items(content_id, authenticated, **paging)
+
+        # A favourite movie is opened by its video id: show it via its path.
+        if content_id in self._movie_paths:
+            return self._get_movie_items_fallback(self._movie_paths[content_id], authenticated)
 
         path = content_id if content_id.startswith("/") else f"/{content_id}"
 
