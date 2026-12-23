@@ -65,6 +65,9 @@ class BookmarkOperations:
 
         # Fetch bookmarks from provider
         bookmarks = provider.get_bookmarks()
+        # Clients address a provider by its instance name (joyn_de), not the plugin name.
+        for bookmark in bookmarks:
+            bookmark.provider = provider_name
 
         # Apply filters
         filtered = []
@@ -176,6 +179,8 @@ class BookmarkOperations:
                 content_type=content_type,
                 **kwargs,
             )
+            if bookmark:
+                bookmark.provider = provider_name
 
             logger.info(
                 f"Updated bookmark for '{content_id}' from '{provider_name}' "

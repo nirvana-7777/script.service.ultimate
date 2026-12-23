@@ -30,6 +30,9 @@ class EventOperations:
             raise ValueError(f"Provider '{provider_name}' not found or disabled")
 
         events = provider.get_events(start_time=start_time, end_time=end_time)
+        # Clients address a provider by its instance name (joyn_de), not the plugin name.
+        for event in events:
+            event.provider = provider_name
         logger.info(f"Retrieved {len(events)} events from '{provider_name}'")
         return events
 

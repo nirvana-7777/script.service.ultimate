@@ -31,6 +31,10 @@ class FavoriteOperations:
             return []
 
         favorites = provider.get_favorites()
+        # Clients address a provider by its instance name (joyn_de); a plugin
+        # only knows its plugin name (joyn).
+        for favorite in favorites:
+            favorite.provider = provider_name
 
         if favorite_type:
             favorites = [f for f in favorites if f.favorite_type == favorite_type]
@@ -53,12 +57,15 @@ class FavoriteOperations:
         if not provider.implements_favorites:
             return None
 
-        return provider.add_favorite(
+        favorite = provider.add_favorite(
             content_id=content_id,
             favorite_type=favorite_type,
             title=title,
             **kwargs,
         )
+        if favorite:
+            favorite.provider = provider_name
+        return favorite
 
     def remove_favorite(
             self, provider_name: str, content_id: str
