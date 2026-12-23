@@ -1439,6 +1439,10 @@ class Magenta2Provider(StreamingProvider):
             **kwargs,
         )
 
+    def resolve_vod_link(self, vod_id: str) -> Optional[Dict[str, Any]]:
+        """Playable target of an EPG VOD reference; None if there is none."""
+        return self._vod_manager.resolve_vod_link(vod_id)
+
     def get_program_details(self, program_id: str, **kwargs: Any) -> Optional[EPGProgramDetails]:
         """Get detailed metadata for a single programme."""
         return self._epg_manager.get_program_details(program_id)

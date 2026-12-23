@@ -228,6 +228,24 @@ def setup_vod_routes(app, manager):
             "total_count": total_count,
         }
 
+    @app.route("/api/providers/<provider>/vod-link/<vod_id>", method="GET")
+    def get_vod_link(provider, vod_id):
+        """Resolve an EPG provider_vod_id to a playable provider/content_id."""
+        resolve = getattr(manager.get_provider(provider), "resolve_vod_link", None)
+        if resolve is None:
+            response.status = 404
+            return {"error": f"Provider '{provider}' has no VOD links"}
+        try:
+            target = resolve(vod_id)
+        except Exception as e:
+            logger.error(f"VOD link lookup failed for {provider}/{vod_id}: {e}")
+            response.status = 502
+            return {"error": "VOD link lookup failed", "message": str(e)}
+        if not target or target["provider"] not in manager.list_providers():
+            response.status = 404
+            return {"error": "No playable VOD for this programme"}
+        return target
+
     @app.route("/api/providers/<provider>/vod/<content_id:path>", method="GET")
     def get_vod_node(provider, content_id):
         """

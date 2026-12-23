@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from ...base.models.epg_models import EPGCategory, EPGEntry, EPGProgramDetails, PersonData
 from ...base.utils.logger import logger
 from ..lib_theplatform import paginate_feed, PaginationError
+from .vod_links import vod_id_from_program
 from .constants import DEFAULT_REQUEST_TIMEOUT
 
 
@@ -1211,6 +1212,7 @@ class Magenta2EpgManager:
             subtitle_languages=subtitle_languages,
             **self._parse_av_attributes(raw),
             series_id=series_id,
+            provider_vod_id=vod_id_from_program(raw),
             country_of_origin=country_of_origin,
             duration=duration,
         )

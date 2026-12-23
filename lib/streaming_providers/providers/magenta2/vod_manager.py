@@ -78,6 +78,7 @@ from ...base.models.pricing import AccessType, PricePoint, Pricing
 from ...base.models.quality import Quality
 
 from .bookmark_ids import BookmarkIdIndex
+from .vod_links import map_launch_link
 from .vod_credits import BUCKETS as _CREDIT_BUCKETS, parse_person_lane_items
 from .constants import (
     QUALITY_FALLBACK,
@@ -464,6 +465,45 @@ class VodManager:
         if data:
             self._vod_details_cache[content_id] = data
         return data
+
+    def resolve_vod_link(self, vod_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Where an EPG VOD reference (GN_ id) can be played.
+
+        Returns {provider, content_id, available_from, available_until}, or
+        None when no offered partner is one we can play. Raises RuntimeError
+        when an upstream request fails, so that is not mistaken for "no VOD".
+        """
+        details = self._get_vod_details(vod_id, self._base_params())
+        if not details:
+            raise RuntimeError(f"VodDetails request failed for {vod_id}")
+        content = details.get("content") or {}
+        product_url = (content.get("productInformationLink") or {}).get("href")
+        if not product_url:
+            return None
+
+        self._fetch_instant_usage_partners(self._base_params())
+        product = self._get_auth(
+            self._normalise_product_url(product_url), self._playback_params()
+        )
+        if not product:
+            raise RuntimeError(f"vodproductinformation request failed for {vod_id}")
+
+        for button in (product.get("buttons") or {}).get("primary") or []:
+            if button.get("rel") != "launchApp":
+                continue
+            target = map_launch_link(button.get("partnerId"), button.get("href"))
+            if not target:
+                logger.debug(
+                    f"{self._provider}: unmapped launchApp link for {vod_id}: "
+                    f"{button.get('partnerId')} {button.get('href')}"
+                )
+                continue
+            info = self._map_content_information(content.get("contentInformation") or {})
+            for key in ("available_from", "available_until"):
+                target[key] = info[key].isoformat() if info.get(key) else None
+            return target
+        return None
 
     def _is_androidtv(self) -> bool:
         """Return True when the active client model is an Android TV variant."""
