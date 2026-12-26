@@ -10,7 +10,7 @@ class HRTiDefaults:
     PROVIDER_NAME = "hrti"
     PROVIDER_LABEL = "HRTi"
     PROVIDER_LOGO = (
-        "https://hrti-static.hrt.hr/rev-1797937157/image_transform.php/transform/1/"
+        "https://hrti-static.hrt.hr/image_transform.php/transform/1/"
         "app_branding_logo/web/instance_id/1/img_format/png/lang/en/tasks/thumbnail_w/"
         "img_compression/90/format/thumbnail/width/256"
     )
