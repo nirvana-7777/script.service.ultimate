@@ -15,6 +15,7 @@ from streaming_providers.base.errors import (
 from streaming_providers.base.testing.provider_contract import check_provider
 from streaming_providers.providers.hrti import HRTiProvider
 from streaming_providers.providers.hrti.auth import HRTiAuth
+from streaming_providers.providers.hrti.catchup_manager import HRTiCatchupManager
 from streaming_providers.providers.hrti.channel_manager import HRTiChannelManager
 from streaming_providers.providers.hrti.epg_manager import HRTiEpgManager
 
@@ -219,3 +220,18 @@ def test_epg_without_any_file_is_an_error():
     now = datetime(2026, 12, 26, tzinfo=timezone.utc)
     with pytest.raises(ServerError):
         epg.get_epg("5978", now, now)
+
+
+def test_catchup_url_window_and_disabled_channels():
+    special = {**ENTRY, "id": "202903"}
+    http = Http(Resp([ENTRY, special]))
+    channels = HRTiChannelManager(http_manager=http, auth=logged_in(http), country="hr",
+                                  config={}, clock=lambda: 200000.0)
+    catchup = HRTiCatchupManager(http_manager=http, auth=None, country="hr", config={},
+                                 channels=channels, clock=lambda: 200000.0)
+    assert catchup.get_catchup_manifest("5978", 200000 - 188810) == (
+        "https://hrti-catchup.morescreens.com/cenc_manifest.mpd?delay=188810&x=1")
+    assert catchup.get_catchup_manifest("5978", 200000 + 60) is None
+    assert catchup.get_catchup_manifest("5978", 200000 - 8 * 86400) is None
+    assert catchup.get_catchup_manifest("202903", 199000) is None
+    assert catchup.get_catchup_manifest("999", 199000) is None

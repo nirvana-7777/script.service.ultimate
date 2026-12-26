@@ -33,6 +33,17 @@ class HRTiDefaults:
 
     WIDEVINE_PRIORITY = 1
 
+    CATCHUP_HOST = "hrti-catchup.morescreens.com"
+    # Snapshot of the web app's channel data (2026-12-26)
+    CATCHUP_TV_HOURS = 168
+    CATCHUP_RADIO_HOURS = 72
+    CATCHUP_HOURS_BY_CHANNEL = {
+        "202903": 0,       # HRT Specijal 1
+        "202905": 0,       # HRT Specijal 2
+        "7455": 168,       # HR3
+        "278099": 168,     # seasonal radio
+    }
+
     EPG_DAY_URL = "https://prd-static-hrti.spectar.tv/uploads/epg_daily_dump/{day}_1.json"
     EPG_PAST_DAYS = 7
     EPG_FUTURE_DAYS = 7

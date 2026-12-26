@@ -1,8 +1,8 @@
 # streaming_providers/providers/hrti/provider.py
 """
-HRTi provider: linear TV, radio and EPG. Login by emailed code. See README.md.
+HRTi provider: linear TV, radio, EPG and catchup. Login by emailed code. See README.md.
 
-Known limitations: no catchup or bookmarks; the license URL carries the
+Known limitations: no bookmarks; the license URL carries the
 stream token, which lives as long as inputstream.adaptive keeps the DRM config;
 a ProxyConfig applies to Python requests only, not to license, manifest or
 segment fetches inside Kodi.
@@ -14,6 +14,7 @@ from ...base.managed_provider import ManagedProvider
 from ...base.models.auth import AuthState
 from ...base.models.proxy_models import ProxyConfig
 from .auth import HRTiAuth
+from .catchup_manager import HRTiCatchupManager
 from .channel_manager import HRTiChannelManager
 from .constants import HRTiDefaults
 from .epg_manager import HRTiEpgManager
@@ -31,6 +32,8 @@ class HRTiProvider(ManagedProvider):
     DRM_IN_MANAGERS: ClassVar[bool] = True
     # the CDN gets browser headers only, never API headers or tokens
     HEADERS_FROM_MANAGERS: ClassVar[bool] = True
+    # catchup uses the same license endpoint as live
+    CATCHUP_DRM_FROM_LIVE: ClassVar[bool] = True
 
     @property
     def provider_name(self) -> str:
@@ -70,6 +73,15 @@ class HRTiProvider(ManagedProvider):
             auth=self.auth,
             country=self.country,
             config=self.provider_config,
+        )
+
+    def _build_catchup(self):
+        return HRTiCatchupManager(
+            http_manager=self.http_manager,
+            auth=self.auth,
+            country=self.country,
+            config=self.provider_config,
+            channels=self.channels,
         )
 
     # -- login by mailed code (routes: /api/providers/<p>/auth/code) ----

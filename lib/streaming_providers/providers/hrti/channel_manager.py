@@ -27,7 +27,10 @@ def _to_channel(entry: Dict[str, Any]) -> Channel:
     channel.logo_url = entry.get("img") or ""
     number = str(entry.get("number") or "")
     channel.channel_number = int(number) if number.isdigit() else None
-    channel.catchup_hours = 0          # catchup is not implemented yet
+    channel.catchup_hours = HRTiDefaults.CATCHUP_HOURS_BY_CHANNEL.get(
+        channel.content_id,
+        HRTiDefaults.CATCHUP_RADIO_HOURS if is_radio else HRTiDefaults.CATCHUP_TV_HOURS,
+    )
     channel.country = "HR"
     channel.language = entry.get("default_lang_name") or "hr"
     channel.streaming_format = "hls" if ".m3u8" in entry["url"] else "dash"
