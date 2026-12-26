@@ -1,6 +1,6 @@
 # streaming_providers/providers/hrti/provider.py
 """
-HRTi provider: linear TV, radio, EPG and catchup. Login by emailed code. See README.md.
+HRTi provider: linear TV, radio, EPG, catchup and VOD. Login by emailed code. See README.md.
 
 Known limitations: no bookmarks; the license URL carries the
 stream token, which lives as long as inputstream.adaptive keeps the DRM config;
@@ -18,6 +18,7 @@ from .catchup_manager import HRTiCatchupManager
 from .channel_manager import HRTiChannelManager
 from .constants import HRTiDefaults
 from .epg_manager import HRTiEpgManager
+from .vod_manager import HRTiVodManager
 
 __all__ = ["HRTiProvider"]
 
@@ -61,6 +62,14 @@ class HRTiProvider(ManagedProvider):
 
     def _build_channels(self):
         return HRTiChannelManager(
+            http_manager=self.http_manager,
+            auth=self.auth,
+            country=self.country,
+            config=self.provider_config,
+        )
+
+    def _build_vod(self):
+        return HRTiVodManager(
             http_manager=self.http_manager,
             auth=self.auth,
             country=self.country,

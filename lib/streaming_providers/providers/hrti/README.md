@@ -1,6 +1,6 @@
 # HRTi (Spectar / More Screens platform)
 
-Re-implemented December 2026 from browser captures. Linear TV, radio and EPG.
+Re-implemented December 2026 from browser captures. Linear TV, radio, EPG, catchup and VOD.
 
 ## Platform facts
 
@@ -55,3 +55,10 @@ bookmarks for now, the old username/password settings are unused.
 proxy errors (and at DEBUG per request). For HRTi that includes `access_token`.
 The fix belongs in the base (mask path segments after `access_token/` and
 `session_id/`) and is not part of this change.
+
+## VOD
+
+Catalogue category 87, its rows, series, seasons, episodes; playback through
+`video/get_streaming_url`. Open: search, more categories, posters for titles,
+bookmarks. Unverified: whether the category answer carries the video objects
+(else one request per title), the row limit of 100, and `rev-...` changing.

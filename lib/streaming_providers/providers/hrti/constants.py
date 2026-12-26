@@ -37,6 +37,16 @@ class HRTiDefaults:
     # provider-wide maximum; the per-channel window comes from channel/list
     CATCHUP_MAX_HOURS = 168
 
+    # public catalogue; "rev-..." is the web app's asset revision and may change
+    CATALOGUE_URL = (
+        "https://hrti-static.hrt.hr/rev-1797937157/client_api.php/vod_catalog/search"
+        "/instance_id/1/language/en/application_id/web/application_version/0.0.0"
+        "/device_configuration/empty/http_proto/https/partner_id/2/format/json"
+    )
+    VOD_CATEGORY_ID = 87               # "Serije"
+    VOD_ROWS_PER_PAGE = 5
+    VOD_ROW_LIMIT = 100                # VERIFY: the web app asks for 10
+
     EPG_DAY_URL = "https://prd-static-hrti.spectar.tv/uploads/epg_daily_dump/{day}_1.json"
     EPG_PAST_DAYS = 7
     EPG_FUTURE_DAYS = 7
