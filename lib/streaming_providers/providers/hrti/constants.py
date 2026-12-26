@@ -33,6 +33,11 @@ class HRTiDefaults:
 
     WIDEVINE_PRIORITY = 1
 
+    EPG_DAY_URL = "https://prd-static-hrti.spectar.tv/uploads/epg_daily_dump/{day}_1.json"
+    EPG_PAST_DAYS = 7
+    EPG_FUTURE_DAYS = 7
+    EPG_CACHE_TTL = 60 * 60            # schedules move during the day
+
     @classmethod
     def api_headers(cls) -> dict:
         return {**cls.stream_headers(), "Accept": "application/json, text/plain, */*"}

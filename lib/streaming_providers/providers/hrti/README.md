@@ -1,6 +1,6 @@
 # HRTi (Spectar / More Screens platform)
 
-Re-implemented December 2026 from browser captures. Linear TV and radio.
+Re-implemented December 2026 from browser captures. Linear TV, radio and EPG.
 
 ## Platform facts
 
@@ -14,6 +14,7 @@ Re-implemented December 2026 from browser captures. Linear TV and radio.
 | Stream token | equals `secure_streaming_token` | verified |
 | Stale uuid | identify answers 406; the app fetches a new uuid | app code only |
 | Device limit | 10 per account | captured |
+| EPG | static `epg_daily_dump/DD-MM-YYYY_1.json`, all channels, `spectar_epg` format | URL captured; history and horizon unverified |
 | Catchup | live URL on `hrti-catchup` host plus `delay=<s>` | meaning of `delay` unverified |
 
 ## Decisions
@@ -35,8 +36,8 @@ Re-implemented December 2026 from browser captures. Linear TV and radio.
 
 ## Changes against the previous provider
 
-New login (users must log in again), new stored keys, new channel ids, no EPG or
-catchup for now, the old username/password settings are unused.
+New login (users must log in again), new stored keys, new channel ids, no catchup
+for now, the old username/password settings are unused.
 
 ## Unverified, to check on a device
 
@@ -45,6 +46,7 @@ catchup for now, the old username/password settings are unused.
 3. HR1 (clear HLS) plays.
 4. What an expired session really returns.
 5. Manifest behaviour from outside Croatia.
+6. EPG: daily files 7 days back and ahead exist and load without login.
 
 ## Known leak outside this provider
 

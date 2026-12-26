@@ -1,6 +1,7 @@
 """Offline tests for the HRTi provider (scripted HTTP, in-memory store)."""
 
 import hashlib
+from datetime import datetime, timezone
 
 import pytest
 
@@ -15,6 +16,7 @@ from streaming_providers.base.testing.provider_contract import check_provider
 from streaming_providers.providers.hrti import HRTiProvider
 from streaming_providers.providers.hrti.auth import HRTiAuth
 from streaming_providers.providers.hrti.channel_manager import HRTiChannelManager
+from streaming_providers.providers.hrti.epg_manager import HRTiEpgManager
 
 
 class Resp:
@@ -178,3 +180,42 @@ def test_contract_and_country():
     assert check_provider(HRTiProvider, "hrti")[0] == []
     with pytest.raises(NotImplementedError):
         HRTiProvider(country="DE")
+
+
+def _programme(pid, start, stop, channel="5978"):
+    return {
+        "@attributes": {"channel": channel, "id": pid, "start": start, "stop": stop},
+        "title": f"T{pid}", "desc": "d", "episode": {"value": "3"},
+        "rating": {"value": "12+"}, "credits": {"actor": ["A"]}, "updated_at": 1,
+    }
+
+
+def _epg(*responses):
+    http = Http(*responses)
+    return HRTiEpgManager(http_manager=http, auth=None, country="hr", config={},
+                          clock=lambda: 1000.0), http
+
+
+def test_epg_merges_days_filters_and_caches():
+    day = Resp({"programme": [
+        _programme("2", "20261226150000 +0100", "20261226160000 +0100"),
+        _programme("1", "20261226140000 +0100", "20261226150000 +0100"),
+        _programme("9", "20261227140000 +0100", "20261227150000 +0100"),
+    ]})
+    epg, http = _epg(Resp(None, 404), day, day)
+    start = datetime(2026, 12, 26, 0, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 26, 23, tzinfo=timezone.utc)
+    entries = epg.get_epg("5978", start, end)
+    assert [e.program_id for e in entries] == ["1", "2"]
+    assert entries[0].start == int(datetime(2026, 12, 26, 13, tzinfo=timezone.utc).timestamp())
+    assert (entries[0].parental_rating, entries[0].episode_number) == (12, 3)
+    assert epg.get_epg("5978", start, end, limit=1)[0].program_id == "1"
+    assert [c[1][-17:] for c in http.calls] == [
+        "25-12-2026_1.json", "26-12-2026_1.json", "27-12-2026_1.json"]
+
+
+def test_epg_without_any_file_is_an_error():
+    epg, _ = _epg(*[Resp(None, 404)] * 3)
+    now = datetime(2026, 12, 26, tzinfo=timezone.utc)
+    with pytest.raises(ServerError):
+        epg.get_epg("5978", now, now)

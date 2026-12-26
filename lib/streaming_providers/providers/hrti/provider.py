@@ -1,8 +1,8 @@
 # streaming_providers/providers/hrti/provider.py
 """
-HRTi provider: linear TV and radio. Login by emailed code. See README.md.
+HRTi provider: linear TV, radio and EPG. Login by emailed code. See README.md.
 
-Known limitations: no EPG, catchup or bookmarks; the license URL carries the
+Known limitations: no catchup or bookmarks; the license URL carries the
 stream token, which lives as long as inputstream.adaptive keeps the DRM config;
 a ProxyConfig applies to Python requests only, not to license, manifest or
 segment fetches inside Kodi.
@@ -16,6 +16,7 @@ from ...base.models.proxy_models import ProxyConfig
 from .auth import HRTiAuth
 from .channel_manager import HRTiChannelManager
 from .constants import HRTiDefaults
+from .epg_manager import HRTiEpgManager
 
 __all__ = ["HRTiProvider"]
 
@@ -57,6 +58,14 @@ class HRTiProvider(ManagedProvider):
 
     def _build_channels(self):
         return HRTiChannelManager(
+            http_manager=self.http_manager,
+            auth=self.auth,
+            country=self.country,
+            config=self.provider_config,
+        )
+
+    def _build_epg(self):
+        return HRTiEpgManager(
             http_manager=self.http_manager,
             auth=self.auth,
             country=self.country,
