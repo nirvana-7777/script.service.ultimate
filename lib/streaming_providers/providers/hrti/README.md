@@ -15,7 +15,7 @@ Re-implemented December 2026 from browser captures. Linear TV, radio and EPG.
 | Stale uuid | identify answers 406; the app fetches a new uuid | app code only |
 | Device limit | 10 per account | captured |
 | EPG | static `epg_daily_dump/DD-MM-YYYY_1.json`, all channels, `spectar_epg` format | URL captured; history and horizon unverified |
-| Catchup | live URL on `hrti-catchup` host plus `delay=<s>` | `delay` = now minus programme start, verified against a capture |
+| Catchup | `channel/list` `catchup.url` plus `delay=<s>`, window from `catchup.duration` | captured; `delay` = now minus programme start |
 
 ## Decisions
 
@@ -47,8 +47,7 @@ bookmarks for now, the old username/password settings are unused.
 4. What an expired session really returns.
 5. Manifest behaviour from outside Croatia.
 6. EPG: daily files 7 days back and ahead exist and load without login.
-7. Catchup: the signed live query is accepted on the catchup host (TV and
-   radio), and the live license works for it.
+7. Catchup playback: TV (DASH, live license) and radio (HLS).
 
 ## Known leak outside this provider
 

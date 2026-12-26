@@ -3,7 +3,7 @@
 
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ...base.errors import RateLimitError, ServerError, SessionExpiredError
 from ...base.managers import ChannelManager
@@ -14,6 +14,19 @@ from .drm import build_widevine_config
 from .errors import safe_errors
 
 _LABEL = HRTiDefaults.PROVIDER_LABEL
+
+
+def _catchup(entry: Dict[str, Any]) -> Tuple[str, int]:
+    """(url, window in hours) of a channel/list entry; ("", 0) = no catchup."""
+    info = entry.get("catchup") or {}
+    url = info.get("url")
+    if not info.get("enabled") or not url:
+        return "", 0
+    hours = {"days": 24, "hours": 1}.get(info.get("duration_unit"))
+    if hours is None:
+        logger.warning(f"{_LABEL}: unknown catchup unit, catchup off for {entry.get('id')}")
+        return "", 0
+    return url, int(info.get("duration") or 0) * hours
 
 
 def _to_channel(entry: Dict[str, Any]) -> Channel:
@@ -27,10 +40,7 @@ def _to_channel(entry: Dict[str, Any]) -> Channel:
     channel.logo_url = entry.get("img") or ""
     number = str(entry.get("number") or "")
     channel.channel_number = int(number) if number.isdigit() else None
-    channel.catchup_hours = HRTiDefaults.CATCHUP_HOURS_BY_CHANNEL.get(
-        channel.content_id,
-        HRTiDefaults.CATCHUP_RADIO_HOURS if is_radio else HRTiDefaults.CATCHUP_TV_HOURS,
-    )
+    channel.catchup_hours = _catchup(entry)[1]
     channel.country = "HR"
     channel.language = entry.get("default_lang_name") or "hr"
     channel.streaming_format = "hls" if ".m3u8" in entry["url"] else "dash"
@@ -111,6 +121,10 @@ class HRTiChannelManager(ChannelManager):
     def get_channel_manifest(self, content_id: str, **kw: Any) -> Optional[str]:
         entry = self._channel_entries().get(str(content_id))
         return entry["url"] if entry else None
+
+    def get_catchup_source(self, content_id: str) -> Tuple[str, int]:
+        entry = self._channel_entries().get(str(content_id))
+        return _catchup(entry) if entry else ("", 0)
 
     def get_channel_manifest_headers(self, content_id: str, **kw: Any) -> Dict[str, str]:
         return HRTiDefaults.stream_headers()

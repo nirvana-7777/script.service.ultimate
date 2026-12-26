@@ -222,16 +222,23 @@ def test_epg_without_any_file_is_an_error():
         epg.get_epg("5978", now, now)
 
 
-def test_catchup_url_window_and_disabled_channels():
-    special = {**ENTRY, "id": "202903"}
-    http = Http(Resp([ENTRY, special]))
+def test_catchup_uses_server_url_and_window():
+    def info(enabled, days):
+        return {"enabled": enabled, "duration": days, "duration_unit": "days",
+                "url": "https://catchup/p.m3u8?x=1&ps=ab" if enabled else ""}
+
+    entries = [{**ENTRY, "catchup": info(1, 3)},
+               {**ENTRY, "id": "202903", "catchup": info(0, 0)}]
+    http = Http(Resp(entries))
     channels = HRTiChannelManager(http_manager=http, auth=logged_in(http), country="hr",
-                                  config={}, clock=lambda: 200000.0)
+                                  config={}, clock=lambda: 500000.0)
     catchup = HRTiCatchupManager(http_manager=http, auth=None, country="hr", config={},
-                                 channels=channels, clock=lambda: 200000.0)
-    assert catchup.get_catchup_manifest("5978", 200000 - 188810) == (
-        "https://hrti-catchup.morescreens.com/cenc_manifest.mpd?delay=188810&x=1")
-    assert catchup.get_catchup_manifest("5978", 200000 + 60) is None
-    assert catchup.get_catchup_manifest("5978", 200000 - 8 * 86400) is None
-    assert catchup.get_catchup_manifest("202903", 199000) is None
-    assert catchup.get_catchup_manifest("999", 199000) is None
+                                 channels=channels, clock=lambda: 500000.0)
+    assert catchup.get_catchup_manifest("5978", 500000 - 188810) == (
+        "https://catchup/p.m3u8?delay=188810&x=1&ps=ab")
+    assert catchup.catchup_window_for_channel("5978") == 72
+    assert [c.catchup_hours for c in channels.get_channels()] == [72, 0]
+    assert catchup.get_catchup_manifest("5978", 500000 - 4 * 86400) is None
+    assert catchup.get_catchup_manifest("5978", 500060) is None
+    assert catchup.get_catchup_manifest("202903", 499000) is None
+    assert catchup.get_catchup_manifest("999", 499000) is None
