@@ -10,8 +10,9 @@ class HRTiDefaults:
     PROVIDER_NAME = "hrti"
     PROVIDER_LABEL = "HRTi"
     PROVIDER_LOGO = (
-        "https://upload.wikimedia.org/wikipedia/en/thumb/9/9e/"
-        "Logo_of_the_HRT.svg/960px-Logo_of_the_HRT.svg.png"
+        "https://hrti-static.hrt.hr/rev-1797937157/image_transform.php/transform/1/"
+        "app_branding_logo/web/instance_id/1/img_format/png/lang/en/tasks/thumbnail_w/"
+        "img_compression/90/format/thumbnail/width/256"
     )
     SUPPORTED_COUNTRIES = ("HR",)
 
