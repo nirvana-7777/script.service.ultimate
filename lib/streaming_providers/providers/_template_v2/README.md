@@ -27,6 +27,22 @@ template is ever registered.
 > server-side token invalidation, the recovery ladder and its concurrency rules (§9),
 > persisted-state and logging checks, staged registration and how code is handed to a
 > migrator (§12.1b, §12.3b), plus Traps 57–65. Two hedges are still unbuilt (§8, §17).
+>
+> **Revision note (HRTi re-implementation, Spectar platform):** the old HRTi
+> platform is gone, so the `ErrorCode 4` / `RegisterDevice` examples below are
+> historical. What the README did not cover:
+> * **Interactive login by emailed code** (§9). Eon's OTP is shown to the user;
+>   here the user types it into the backend. Pattern: auth type `email_code`,
+>   provider methods `request_login_code(email)`, `submit_login_code(email, code)`,
+>   `logout()`; routes `POST|DELETE /api/providers/<p>/auth/code` and
+>   `POST …/auth/verify`; a form in `resources/web/config.js`. Send codes only on
+>   explicit user action.
+> * **A new auth type needs UI work** (§9): the config page chooses its form from
+>   flags built in `routes/providers.py`.
+> * **`transport_errors` quotes the exception text** (§8), which contains the URL.
+>   With tokens in the URL this leaks them; `HTTPManager` also logs URLs on errors.
+> * **Running tests** (§15): from the repo root with `PYTHONPATH=lib`, pytest needed
+>   `-o consider_namespace_packages=true` (`providers/` has no `__init__.py`).
 
 ---
 

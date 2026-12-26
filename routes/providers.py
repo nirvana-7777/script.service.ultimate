@@ -554,6 +554,70 @@ def setup_provider_routes(app, manager, service):
             response.status = 500
             return {"error": f"Internal server error: {str(api_err)}"}
 
+    # -- login by emailed code ---------------------------------------------
+    # For providers with request_login_code / submit_login_code / logout.
+
+    def _code_login_provider(provider):
+        instance = manager.get_provider(provider)
+        if instance is None or not hasattr(instance, "request_login_code"):
+            return None
+        return instance
+
+    def _code_login_fields(*names):
+        data = request.json
+        if not isinstance(data, dict):
+            return None
+        values = [str(data.get(name) or "").strip() for name in names]
+        return values if all(values) else None
+
+    @app.route("/api/providers/<provider>/auth/code", method="POST")
+    @handle_provider_errors("Login code request")
+    def request_login_code(provider):
+        """
+        Send a login code to the user. Only ever on explicit user action.
+
+        Example: POST /api/providers/hrti/auth/code {"email": "..."}
+        """
+        instance = _code_login_provider(provider)
+        if instance is None:
+            response.status = 404
+            return {"error": f"'{provider}' has no code login or is disabled"}
+        fields = _code_login_fields("email")
+        if fields is None:
+            response.status = 400
+            return {"error": "email is required"}
+        instance.request_login_code(*fields)
+        return {"status": "code_sent"}
+
+    @app.route("/api/providers/<provider>/auth/verify", method="POST")
+    @handle_provider_errors("Login code verification")
+    def submit_login_code(provider):
+        """
+        Example: POST /api/providers/hrti/auth/verify {"email": "...", "code": "012345"}
+        """
+        instance = _code_login_provider(provider)
+        if instance is None:
+            response.status = 404
+            return {"error": f"'{provider}' has no code login or is disabled"}
+        fields = _code_login_fields("email", "code")
+        if fields is None:
+            response.status = 400
+            return {"error": "email and code are required (code as a string)"}
+        instance.submit_login_code(*fields)
+        manager.channel_ops.invalidate_channels(provider)
+        return {"status": "logged_in"}
+
+    @app.route("/api/providers/<provider>/auth/code", method="DELETE")
+    @handle_provider_errors("Logout")
+    def logout_code_login(provider):
+        instance = _code_login_provider(provider)
+        if instance is None:
+            response.status = 404
+            return {"error": f"'{provider}' has no code login or is disabled"}
+        instance.logout()
+        manager.channel_ops.invalidate_channels(provider)
+        return {"status": "logged_out"}
+
     @app.route("/api/providers/<provider>/credentials", method="DELETE")
     def delete_provider_credentials(provider):
         """

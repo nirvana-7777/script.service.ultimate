@@ -309,6 +309,8 @@ async function renderCredentialsForms() {
             const usesEmbeddedClient = auth.uses_embedded_client || false;
             const usesDeviceRegistration = auth.uses_device_registration || false;
 
+            const usesEmailCode = auth.preferred_auth_type === 'email_code';
+
             // Get current auth status (only for enabled providers)
             const status = (providerMetadata.enabled && providerMetadata.instance_ready)
                 ? (authStatus[provider_name] || {})
@@ -337,7 +339,26 @@ async function renderCredentialsForms() {
             // Create form content based on auth type
             let formContent = '';
 
-            if (needsUserCredentials) {
+            if (usesEmailCode) {
+                formContent = isEnabled ? `
+                <div class="form-group">
+                    <label for="email-${provider_name}"><i class="fas fa-envelope"></i> Email</label>
+                    <input type="email" id="email-${provider_name}" class="form-control"
+                           placeholder="user@example.com">
+                </div>
+                <div class="form-group">
+                    <label for="code-${provider_name}"><i class="fas fa-key"></i> Code from the email</label>
+                    <input type="text" id="code-${provider_name}" class="form-control"
+                           inputmode="numeric" autocomplete="one-time-code">
+                </div>
+                ` : `
+                <div class="no-credentials-required">
+                    <i class="fas fa-envelope"></i>
+                    <strong>Login by emailed code</strong>
+                    <p>Enable the provider to log in.</p>
+                </div>
+                `;
+            } else if (needsUserCredentials) {
                 // User credentials form
                 formContent = `
                 <div class="form-group">
@@ -408,7 +429,21 @@ async function renderCredentialsForms() {
 
             // Create buttons based on auth type and enabled state
             let buttonsHTML = '';
-            if (isEnabled && needsUserCredentials) {
+            if (isEnabled && usesEmailCode) {
+                buttonsHTML = `
+                <div class="btn-group">
+                    <button onclick="codeLogin('${provider_name}', 'send')" class="btn btn-primary">
+                        <i class="fas fa-paper-plane"></i> Send code
+                    </button>
+                    <button onclick="codeLogin('${provider_name}', 'verify')" class="btn btn-success">
+                        <i class="fas fa-sign-in-alt"></i> Log in
+                    </button>
+                    <button onclick="codeLogin('${provider_name}', 'logout')" class="btn btn-danger">
+                        <i class="fas fa-sign-out-alt"></i> Log out
+                    </button>
+                </div>
+                `;
+            } else if (isEnabled && needsUserCredentials) {
                 buttonsHTML = `
                 <div class="btn-group">
                     <button onclick="saveCredentials('${provider_name}')" class="btn btn-primary">
@@ -545,6 +580,47 @@ function getStatusText(status) {
 }
 
 // API Functions
+// Login by emailed code: step is 'send', 'verify' or 'logout'
+async function codeLogin(providerName, step) {
+    const email = document.getElementById(`email-${providerName}`)?.value.trim();
+    // Kept as a string: codes can start with 0
+    const code = document.getElementById(`code-${providerName}`)?.value.trim();
+
+    if (step !== 'logout' && !email) {
+        showAlert('error', 'Enter your email address');
+        return;
+    }
+    if (step === 'verify' && !code) {
+        showAlert('error', 'Enter the code from the email');
+        return;
+    }
+
+    const path = step === 'verify' ? 'auth/verify' : 'auth/code';
+    const options = { method: step === 'logout' ? 'DELETE' : 'POST' };
+    if (step !== 'logout') {
+        options.headers = { 'Content-Type': 'application/json' };
+        options.body = JSON.stringify(step === 'send' ? { email } : { email, code });
+    }
+
+    try {
+        const response = await fetch(`${API_BASE}/api/providers/${providerName}/${path}`, options);
+        const result = await response.json();
+        if (!response.ok) {
+            showAlert('error', result.error || 'Request failed');
+            return;
+        }
+        if (step === 'send') {
+            showAlert('success', 'Code sent. Check your email.');
+            return;
+        }
+        showAlert('success', step === 'verify' ? 'Logged in' : 'Logged out');
+        await loadAuthStatus();
+        await renderCredentialsForms();
+    } catch (error) {
+        showAlert('error', `Network error: ${error.message}`);
+    }
+}
+
 async function saveCredentials(providerName) {
     // Find the provider from the global providers array
     const provider = providers.find(p => p.name === providerName);
