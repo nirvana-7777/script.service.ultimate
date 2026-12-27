@@ -60,5 +60,13 @@ The fix belongs in the base (mask path segments after `access_token/` and
 
 Catalogue categories 5, 87, 88, 11, 92 (ids from menu/list; only 87 is verified
 to return playable rows), their rows, series, seasons, episodes; playback through
-`video/get_streaming_url`. Open: search, more categories, bookmarks. Unverified: image formats other than poster, whether the category answer carries the video objects
+`video/get_streaming_url`. Open: search, bookmarks. Unverified: image formats other than poster, whether the category answer carries the video objects
 (else one request per title), the row limit of 100, and `rev-...` changing.
+
+## Favorites
+
+The video watchlist (listing 356). Reading needs only the profile id, stored as
+`profile_id` in the `hrti` session; where the server sends it is not captured
+yet. Delete takes the entry id, which `create` returns, so removing re-adds the
+title first. Unverified: what `create` does for a title already on the list.
+Not included: TV watch later (4449) and the audio lists (359, 5242).

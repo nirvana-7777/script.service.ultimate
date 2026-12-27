@@ -38,6 +38,7 @@ _SID = "api_sid_token"
 _SID_TIME = "api_sid_time"
 _SESSION = "session_token"
 _STREAM = "secure_streaming_token"
+_PROFILE = "profile_id"
 
 
 def compute_access_token(device_id: str, session_token: str) -> str:
@@ -228,9 +229,14 @@ class HRTiAuth:
                 self.session_id()
             return compute_access_token(self._state()[_DEVICE], session_token)
 
+    @property
+    def profile_id(self) -> Optional[str]:
+        """None until stored: no capture yet shows where the server sends it."""
+        return self._state().get(_PROFILE)
+
     def build_headers(self) -> Dict[str, str]:
         # The API authenticates through the URL, not through headers.
         return HRTiDefaults.api_headers()
 
     def invalidate(self) -> None:
-        self._update(**{_SESSION: None, _STREAM: None})
+        self._update(**{_SESSION: None, _STREAM: None, _PROFILE: None})

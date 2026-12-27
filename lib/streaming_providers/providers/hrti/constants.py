@@ -63,6 +63,15 @@ class HRTiDefaults:
     VOD_ROWS_PER_PAGE = 5
     VOD_ROW_LIMIT = 100                # VERIFY: the web app asks for 10
 
+    # personal lists of one profile; answers without session or token
+    PERSONAL_LISTING_URL = (
+        "https://hrti.hrt.hr/client_api.php/vod_catalog/search/instance_id/1"
+        "/application_version/0.0.0/device_configuration/empty/language/en"
+        "/application_id/web/package_ids/false/personal_listing_id/{listing_id}"
+        "/profile_id/{profile_id}"
+    )
+    WATCHLIST_LISTING_ID = 356         # "Watch later" (video)
+
     EPG_DAY_URL = "https://prd-static-hrti.spectar.tv/uploads/epg_daily_dump/{day}_1.json"
     EPG_PAST_DAYS = 7
     EPG_FUTURE_DAYS = 7
