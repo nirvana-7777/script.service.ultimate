@@ -44,6 +44,7 @@ class _RewriteState:
     encrypted: bool = False
     kid: Optional[str] = None
     rep_id: Optional[str] = None
+    scheme: Optional[str] = None
 from ..models.drm.constants import DRM_SYSTEM_NAMES
 
 
@@ -120,6 +121,7 @@ class MPDRewriter:
             is_encrypted: bool = False,
             kid: Optional[str] = None,
             representation_id: Optional[str] = None,
+            scheme: Optional[str] = None,
     ) -> str:
         params = {"url": original_url, **self._static_params}
 
@@ -155,8 +157,18 @@ class MPDRewriter:
                         params["key"] = self.key_config.default_key
                     logger.warning(f"No KID provided for encrypted segment, using fallback key")
 
-        encoded = self.encode_url(urlencode(params))
         decrypt_server_side = self.key_config.keys and is_encrypted and not self.clearkey_receiver_side
+
+        # Tell the decryptor which CENC scheme the manifest declares. Omitted
+        # if the manifest doesn't say, so the media proxy detects it itself.
+        if scheme and decrypt_server_side:
+            params["scheme"] = scheme
+            # The proxy only learns the cbcs pattern/IV from an init segment
+            # if that request carries the key as well.
+            if scheme == "cbcs" and "kid" in params:
+                params["key"] = self.key_config.keys.get(params["kid"], self.key_config.default_key)
+
+        encoded = self.encode_url(urlencode(params))
         endpoint = "decrypt" if decrypt_server_side else "proxy"
         proxy_url = f"{self.media_proxy_url}/api/{endpoint}/{encoded}"
 
@@ -177,6 +189,9 @@ class MPDRewriter:
 
             # Extract MPD-level base URL using shared utility
             mpd_base_url = self._extract_mpd_base_url(root, manifest_url)
+
+            # Must run before tree preparation strips the ContentProtection elements
+            self._schemes = self._extract_schemes(root)
 
             # Single-pass tree preparation with BaseURL extraction
             encrypted_ids, as_id_to_kid, base_url_map = self._prepare_tree_and_extract_kids(root, mpd_base_url)
@@ -419,6 +434,24 @@ class MPDRewriter:
                 # else: proxy-only, no keys — leave ContentProtection untouched
 
         return encrypted_ids, as_id_to_kid, base_url_map
+
+    def _extract_schemes(self, root: ET.Element) -> Dict[ET.Element, str]:
+        """
+        Map AdaptationSet element -> 'cenc' | 'cbcs', as declared by
+        <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="...">
+        on the AdaptationSet or one of its Representations.
+        """
+        schemes = {}
+        for adaptation_set in root.findall(".//mpd:AdaptationSet", self.MPD_NAMESPACE):
+            elements = [adaptation_set] + adaptation_set.findall("mpd:Representation", self.MPD_NAMESPACE)
+            for element in elements:
+                for cp in element.findall("mpd:ContentProtection", self.MPD_NAMESPACE):
+                    if cp.get("schemeIdUri", "").lower() != "urn:mpeg:dash:mp4protection:2011":
+                        continue
+                    value = cp.get("value", "").strip().lower()
+                    if value in ("cenc", "cbcs"):
+                        schemes[adaptation_set] = value
+        return schemes
 
     def _needs_kid_from_init_segment(self) -> bool:
         """KIDs are only consumed for key selection in multi-key server-side decrypt."""
@@ -665,6 +698,7 @@ class MPDRewriter:
                 encrypted=state.encrypted,
                 kid=state.kid,
                 rep_id=state.rep_id,
+                scheme=state.scheme,
             )
 
             # Process all children of this period
@@ -680,6 +714,7 @@ class MPDRewriter:
         base_url = state.base_url
         encrypted = state.encrypted
         kid = state.kid
+        scheme = state.scheme
 
         # Update state when entering an AdaptationSet
         if element.tag.endswith("AdaptationSet"):
@@ -687,6 +722,7 @@ class MPDRewriter:
             # Use same unique ID logic as _prepare_tree_and_extract_kids
             unique_id = f"{state.period_id}_{as_id}" if state.period_id else as_id
             encrypted = unique_id in encrypted_ids
+            scheme = self._schemes.get(element)
 
             # Update base_url to the AdaptationSet-specific base URL
             if unique_id in base_url_map:
@@ -706,6 +742,7 @@ class MPDRewriter:
             encrypted=encrypted,
             kid=kid,
             rep_id=rep_id,
+            scheme=scheme,
         )
 
         # Handle BaseURL elements - THESE MUST BE REWRITTEN TO PROXY URLS
@@ -720,7 +757,7 @@ class MPDRewriter:
                 element.text = self.build_proxy_url(
                     resolved_cdn_url, None, None,
                     current_state.encrypted, current_state.kid,
-                    representation_id=current_state.rep_id
+                    representation_id=current_state.rep_id, scheme=current_state.scheme
                 )
 
         # ------------------------------------------------------------------
@@ -746,12 +783,12 @@ class MPDRewriter:
                     path, pattern = URLResolver.split_template_url(resolved)
                     element.attrib[attr] = self.build_proxy_url(
                         path, pattern, seg_type, current_state.encrypted, current_state.kid,
-                        representation_id=current_state.rep_id
+                        representation_id=current_state.rep_id, scheme=current_state.scheme
                     )
                 else:
                     element.attrib[attr] = self.build_proxy_url(
                         resolved, None, seg_type, current_state.encrypted, current_state.kid,
-                        representation_id=current_state.rep_id
+                        representation_id=current_state.rep_id, scheme=current_state.scheme
                     )
 
         # Handle SegmentURL (always 'media' type)
@@ -764,7 +801,7 @@ class MPDRewriter:
             )
             element.attrib["media"] = self.build_proxy_url(
                 path, pattern, "media", current_state.encrypted, current_state.kid,
-                representation_id=current_state.rep_id
+                representation_id=current_state.rep_id, scheme=current_state.scheme
             )
 
         # Recurse to children, forwarding the full state (including rep_id)
