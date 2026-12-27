@@ -135,6 +135,17 @@ class HRTiVodManager(VodManager):
             raise errors[0]
         return videos
 
+    def titles(self, video_ids: List[str]) -> Dict[str, str]:
+        """video id -> name, from the public catalogue."""
+        return {
+            str(v["id"]): (v.get("title") or {}).get("title_long")
+            for v in self._collect(video_ids, {})
+        }
+
+    def duration(self, video_id: str) -> Optional[int]:
+        video = self._detail(video_id)
+        return item_fields(video)["duration_seconds"] if video else None
+
     def _entry(self, video: Dict[str, Any]):
         video_id = str(video["id"])
         title = video.get("title") or {}

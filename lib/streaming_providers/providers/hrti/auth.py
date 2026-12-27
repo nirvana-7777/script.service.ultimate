@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional
 from ...base.errors import (
     AuthError,
     CredentialsError,
+    OperationFailedError,
     RateLimitError,
     ServerError,
     SessionExpiredError,
@@ -279,6 +280,25 @@ class HRTiAuth:
     @property
     def profile_id(self) -> str:
         return self.selected_profile_id or self.default_profile_id()
+
+    # -- user_content (watchlist and watch positions) --------------------
+    def require_default_profile(self) -> None:
+        """user_content calls name no profile, so they are refused while
+        another than the default profile is selected."""
+        selected = self.selected_profile_id
+        if selected and selected != self.default_profile_id():
+            raise OperationFailedError(
+                f"{_LABEL}: watchlist and watch positions only work with the default profile"
+            )
+
+    def user_content(self, method: str, action: str, suffix: str = "/format/json",
+                     **kw: Any) -> List[Dict[str, Any]]:
+        """All entries of the user."""
+        self.require_default_profile()
+        data = self.user_call(method, f"user_content/{action}", suffix, **kw)
+        if not isinstance(data, list):
+            raise OperationFailedError(f"{_LABEL}: user_content {action} rejected")
+        return data
 
     def build_headers(self) -> Dict[str, str]:
         # The API authenticates through the URL, not through headers.

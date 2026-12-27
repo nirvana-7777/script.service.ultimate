@@ -60,7 +60,7 @@ The fix belongs in the base (mask path segments after `access_token/` and
 
 Catalogue categories 5, 87, 88, 11, 92 (ids from menu/list; only 87 is verified
 to return playable rows), their rows, series, seasons, episodes; playback through
-`video/get_streaming_url`. Open: search, bookmarks. Unverified: image formats other than poster, whether the category answer carries the video objects
+`video/get_streaming_url`. Open: search. Unverified: image formats other than poster, whether the category answer carries the video objects
 (else one request per title), the row limit of 100, and `rev-...` changing.
 
 ## Profiles and favorites
@@ -73,3 +73,10 @@ removing come from `user_content/list`. The `user_content` calls name no
 profile, so changes are refused for a non-default profile.
 Unverified: update_profile with an avatar, delete on a device.
 Not included: TV watch later (4449) and the audio lists (359, 5242).
+
+## Bookmarks
+
+VOD positions through `user_content` (`type: watched`), default profile only.
+Unverified: whether a second save replaces the entry or adds one (reading takes
+the newest, deleting removes all), and what the web app sends at the end of a
+title. TV positions are not handled.

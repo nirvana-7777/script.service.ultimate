@@ -2,7 +2,7 @@
 """
 HRTi provider: linear TV, radio, EPG, catchup and VOD. Login by emailed code. See README.md.
 
-Known limitations: no bookmarks; the license URL carries the
+Known limitations: bookmarks for VOD only; the license URL carries the
 stream token, which lives as long as inputstream.adaptive keeps the DRM config;
 a ProxyConfig applies to Python requests only, not to license, manifest or
 segment fetches inside Kodi.
@@ -14,6 +14,7 @@ from ...base.managed_provider import ManagedProvider
 from ...base.models.auth import AuthState
 from ...base.models.proxy_models import ProxyConfig
 from .auth import HRTiAuth
+from .bookmarks_manager import HRTiBookmarksManager
 from .catchup_manager import HRTiCatchupManager
 from .channel_manager import HRTiChannelManager
 from .constants import HRTiDefaults
@@ -84,6 +85,16 @@ class HRTiProvider(ManagedProvider):
             auth=self.auth,
             country=self.country,
             config=self.provider_config,
+        )
+
+    def _build_bookmarks(self):
+        return HRTiBookmarksManager(
+            http_manager=self.http_manager,
+            auth=self.auth,
+            country=self.country,
+            config=self.provider_config,
+            titles=self.vod.titles,
+            duration=self.vod.duration,
         )
 
     def _build_profiles(self):

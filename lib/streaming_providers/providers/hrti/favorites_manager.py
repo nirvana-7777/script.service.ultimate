@@ -79,19 +79,6 @@ class HRTiFavoritesManager(FavoritesManager):
         return [self._favorite(i, videos.get(i) or {}) for i in self._listed_ids(data)]
 
     # -- writes ----------------------------------------------------------
-    def _require_default_profile(self) -> None:
-        selected = self.auth.selected_profile_id
-        if selected and selected != self.auth.default_profile_id():
-            raise OperationFailedError(
-                f"{_LABEL}: the watchlist can only be changed for the default profile"
-            )
-
-    def _entries(self, method: str, action: str, suffix: str, **kw: Any) -> List[Dict]:
-        data = self.auth.user_call(method, f"user_content/{action}", suffix, **kw)
-        if not isinstance(data, list):
-            raise OperationFailedError(f"{_LABEL}: watchlist {action} rejected")
-        return data
-
     @staticmethod
     def _video_id(content_id: str) -> Optional[str]:
         match = _CONTENT_ID.fullmatch(str(content_id))
@@ -102,10 +89,10 @@ class HRTiFavoritesManager(FavoritesManager):
         video_id = self._video_id(content_id)
         if not video_id:
             raise OperationFailedError(f"{_LABEL}: only VOD titles and series can be saved")
-        self._require_default_profile()
+        self.auth.require_default_profile()
         if video_id not in self._listed_ids(self._listing()):
-            self._entries("post", "create", "/format/json",
-                          json={"type": "watchlist", "video_id": int(video_id)})
+            self.auth.user_content("post", "create",
+                                   json={"type": "watchlist", "video_id": int(video_id)})
         return Favorite.create(HRTiDefaults.PROVIDER_NAME, content_id,
                                FavoriteType.PROGRAM, title=title)
 
@@ -113,9 +100,8 @@ class HRTiFavoritesManager(FavoritesManager):
         video_id = self._video_id(content_id)
         if not video_id:
             raise ItemNotFoundError(f"{_LABEL}: not on the watchlist")
-        self._require_default_profile()
         entry_ids = [
-            str(e["id"]) for e in self._entries("get", "list", "/format/json")
+            str(e["id"]) for e in self.auth.user_content("get", "list")
             if e.get("id") and str(e.get("video_id")) == video_id
             # watch positions share the list and must survive
             and e.get("offset") is None and e.get("epg_program_id") is None
@@ -123,4 +109,5 @@ class HRTiFavoritesManager(FavoritesManager):
         if not entry_ids:
             raise ItemNotFoundError(f"{_LABEL}: not on the watchlist")
         for entry_id in entry_ids:
-            self._entries("delete", "delete", f"/format/json/response/true/id/{entry_id}")
+            self.auth.user_content("delete", "delete",
+                                   f"/format/json/response/true/id/{entry_id}")
