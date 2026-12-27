@@ -100,10 +100,12 @@ class HRTiProvider(ManagedProvider):
     def submit_login_code(self, email: str, code: str) -> None:
         self.auth.submit_code(email, code)
         self.channels.clear_cache()
+        self.vod.clear_cache()
 
     def logout(self) -> None:
         self.auth.logout()
         self.channels.clear_cache()
+        self.vod.clear_cache()
 
     # -- auth status (no network) ---------------------------------------
     def _calculate_auth_state(self, context: Any) -> AuthState:

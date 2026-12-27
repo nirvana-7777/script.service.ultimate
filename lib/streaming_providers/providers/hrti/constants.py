@@ -43,6 +43,14 @@ class HRTiDefaults:
         "/instance_id/1/language/en/application_id/web/application_version/0.0.0"
         "/device_configuration/empty/http_proto/https/partner_id/2/format/json"
     )
+    IMAGE_URL = (
+        "https://hrti-static.hrt.hr/rev-1797937157/image_transform.php/transform/1"
+        "/instance_id/1/img_format/webp/lang/en/video_id/{video_id}/tasks/thumbnail_w"
+        "/img_compression/80/format/{kind}/width/{width}"
+    )
+    DETAIL_CACHE_TTL = 60 * 60
+    DETAIL_CACHE_SIZE = 500
+    DETAIL_WORKERS = 4                 # parallel title requests per page
     VOD_CATEGORY_ID = 87               # "Serije"
     VOD_ROWS_PER_PAGE = 5
     VOD_ROW_LIMIT = 100                # VERIFY: the web app asks for 10
