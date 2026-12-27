@@ -1,9 +1,10 @@
 # streaming_providers/providers/hrti/vod_manager.py
 """
-VOD: rows of one catalogue category -> series -> seasons -> episodes.
+VOD: categories -> rows -> series -> seasons -> episodes.
 
 content_id grammar
-    row_<offset_y>_<listing_id>
+    category_<category_id>
+    row_<category_id>_<offset_y>_<listing_id>
     series_<video_id>
     season_<video_id>_<listing_id>
     video_<video_id>              playable
@@ -35,7 +36,8 @@ from .errors import safe_errors
 from .metadata import images, item_fields, to_int
 
 _LABEL = HRTiDefaults.PROVIDER_LABEL
-_ROW = re.compile(r"row_(\d+)_(\d+)")
+_CATEGORY = re.compile(r"category_(\d+)")
+_ROW = re.compile(r"row_(\d+)_(\d+)_(\d+)")
 _SERIES = re.compile(r"series_(\d+)")
 _SEASON = re.compile(r"season_(\d+)_(\d+)")
 _VIDEO = re.compile(r"video_(\d+)")
@@ -70,7 +72,7 @@ class HRTiVodManager(VodManager):
             self._streams.clear()
 
     def handles_content_id(self, content_id: str) -> bool:
-        return any(p.fullmatch(str(content_id)) for p in (_ROW, _SERIES, _SEASON, _VIDEO))
+        return any(p.fullmatch(str(content_id)) for p in (_CATEGORY, _ROW, _SERIES, _SEASON, _VIDEO))
 
     # -- catalogue -------------------------------------------------------
     def _catalogue(self, path: str) -> Dict[str, Any]:
@@ -90,9 +92,9 @@ class HRTiVodManager(VodManager):
             raise ServerError(f"{_LABEL}: unexpected catalogue answer")
         return data
 
-    def _rows(self, offset_y: int) -> Dict[str, Any]:
+    def _rows(self, category_id: str, offset_y: int) -> Dict[str, Any]:
         return self._catalogue(
-            f"category_id/{HRTiDefaults.VOD_CATEGORY_ID}"
+            f"category_id/{category_id}"
             f"/limit/{HRTiDefaults.VOD_ROW_LIMIT}/offset/0"
             f"/limit_y/{HRTiDefaults.VOD_ROWS_PER_PAGE}/offset_y/{offset_y}"
         )
@@ -164,11 +166,20 @@ class HRTiVodManager(VodManager):
                          page_size: int = 24, **kw: Any) -> VodPage:
         offset = to_int(cursor) or 0
         if not content_id:
-            listings = self._rows(offset).get("video_listings") or []
+            return VodPage(entries=[
+                VodCategory(name=name, content_id=f"category_{category_id}",
+                            provider=HRTiDefaults.PROVIDER_NAME)
+                for category_id, name in HRTiDefaults.VOD_CATEGORIES
+            ])
+
+        match = _CATEGORY.fullmatch(content_id)
+        if match:
+            listings = self._rows(match[1], offset).get("video_listings") or []
             size = HRTiDefaults.VOD_ROWS_PER_PAGE
             return VodPage(
                 entries=[
-                    VodCategory(name=r.get("name"), content_id=f"row_{offset}_{r['id']}",
+                    VodCategory(name=r.get("name"),
+                                content_id=f"row_{match[1]}_{offset}_{r['id']}",
                                 provider=HRTiDefaults.PROVIDER_NAME,
                                 logo_url=r.get("thumbnail_url") or None,
                                 child_count=_count(r))
@@ -179,9 +190,9 @@ class HRTiVodManager(VodManager):
 
         match = _ROW.fullmatch(content_id)
         if match:
-            data = self._rows(int(match[1]))
+            data = self._rows(match[1], int(match[2]))
             row = next((r for r in data.get("video_listings") or []
-                        if str(r.get("id")) == match[2]), None)
+                        if str(r.get("id")) == match[3]), None)
             if row is None:
                 return VodPage()
             ids = [str(i) for a in row.get("alternatives") or [] for i in a.get("list") or []]

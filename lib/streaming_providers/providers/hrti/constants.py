@@ -51,7 +51,15 @@ class HRTiDefaults:
     DETAIL_CACHE_TTL = 60 * 60
     DETAIL_CACHE_SIZE = 500
     DETAIL_WORKERS = 4                 # parallel title requests per page
-    VOD_CATEGORY_ID = 87               # "Serije"
+    # category ids and names from menu/list. 87 is verified in use; radio (79) is
+    # left out because its playback was never captured.
+    VOD_CATEGORIES = (
+        (5, "Movies"),
+        (87, "Series"),
+        (88, "Documentaries"),
+        (11, "Juhuhu"),
+        (92, "Categories"),
+    )
     VOD_ROWS_PER_PAGE = 5
     VOD_ROW_LIMIT = 100                # VERIFY: the web app asks for 10
 

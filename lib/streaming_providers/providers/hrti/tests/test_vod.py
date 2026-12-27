@@ -37,9 +37,22 @@ def test_rows_and_row_content():
     rows = {"video_listings": [{"id": "69", "name": "Top 5",
                                 "alternatives": [{"list": ["10814"]}]}]}
     _, vod = manager(Resp(rows), Resp(rows), Resp({"video": [SERIES]}))
+    page = vod.get_vod_category("category_87")
+    assert page.entries[0].content_id == "row_87_0_69" and not page.has_more
+    assert vod.get_vod_category("row_87_0_69").entries[0].content_id == "series_10814"
+
+
+def test_root_lists_categories_without_a_request():
+    http, vod = manager()
     page = vod.get_vod_category()
-    assert page.entries[0].content_id == "row_0_69" and not page.has_more
-    assert vod.get_vod_category("row_0_69").entries[0].content_id == "series_10814"
+    assert [e.content_id for e in page][:2] == ["category_5", "category_87"]
+    assert not http.calls
+
+
+def test_category_id_goes_into_the_request():
+    http = CatalogueHttp()
+    catalogue_manager(http).get_vod_category("category_88")
+    assert "/category_id/88/" in http.calls[0]
 
 
 def test_season_episodes():
@@ -112,7 +125,7 @@ def catalogue_manager(http, clock=lambda: 1000.0):
 
 
 def test_one_broken_title_does_not_break_the_row():
-    page = catalogue_manager(CatalogueHttp(broken={"11"})).get_vod_category("row_0_1")
+    page = catalogue_manager(CatalogueHttp(broken={"11"})).get_vod_category("row_87_0_1")
     assert [e.content_id for e in page] == ["video_10", "video_12"]
     assert page.total == 3
 
@@ -120,7 +133,7 @@ def test_one_broken_title_does_not_break_the_row():
 def test_all_titles_broken_is_an_error():
     vod = catalogue_manager(CatalogueHttp(broken={"10", "11", "12"}))
     with pytest.raises(ServerError):
-        vod.get_vod_category("row_0_1")
+        vod.get_vod_category("row_87_0_1")
 
 
 def test_details_expire():

@@ -58,6 +58,7 @@ The fix belongs in the base (mask path segments after `access_token/` and
 
 ## VOD
 
-Catalogue category 87, its rows, series, seasons, episodes; playback through
+Catalogue categories 5, 87, 88, 11, 92 (ids from menu/list; only 87 is verified
+to return playable rows), their rows, series, seasons, episodes; playback through
 `video/get_streaming_url`. Open: search, more categories, bookmarks. Unverified: image formats other than poster, whether the category answer carries the video objects
 (else one request per title), the row limit of 100, and `rev-...` changing.
