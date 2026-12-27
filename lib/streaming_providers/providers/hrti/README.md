@@ -63,10 +63,13 @@ to return playable rows), their rows, series, seasons, episodes; playback throug
 `video/get_streaming_url`. Open: search, bookmarks. Unverified: image formats other than poster, whether the category answer carries the video objects
 (else one request per title), the row limit of 100, and `rev-...` changing.
 
-## Favorites
+## Profiles and favorites
 
-The video watchlist (listing 356). Reading needs only the profile id, stored as
-`profile_id` in the `hrti` session; where the server sends it is not captured
-yet. Delete takes the entry id, which `create` returns, so removing re-adds the
-title first. Unverified: what `create` does for a title already on the list.
+Profiles: list, select (local), rename / kids flag, delete. Without a selection
+the default profile is used. No create (needs a PIN).
+
+Favorites: the video watchlist (listing 356), read per profile. Entry ids for
+removing come from `user_content/list`. The `user_content` calls name no
+profile, so changes are refused for a non-default profile.
+Unverified: update_profile with an avatar, delete on a device.
 Not included: TV watch later (4449) and the audio lists (359, 5242).

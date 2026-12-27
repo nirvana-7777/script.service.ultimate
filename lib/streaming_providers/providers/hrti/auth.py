@@ -17,13 +17,14 @@ missing login raises AuthError; nothing here sends mail on its own.
 import hashlib
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from ...base.errors import (
     AuthError,
     CredentialsError,
     RateLimitError,
     ServerError,
+    SessionExpiredError,
 )
 from ...base.utils.logger import logger
 from .constants import HRTiDefaults
@@ -229,10 +230,55 @@ class HRTiAuth:
                 self.session_id()
             return compute_access_token(self._state()[_DEVICE], session_token)
 
+    # -- calls with session id and token in the path ---------------------
+    def user_call(self, method: str, path: str, suffix: str = "", **kw: Any) -> Any:
+        """<path>/session_id/../access_token/..<suffix>; the session id is
+        renewed once when the server refuses it."""
+        for force in (False, True):
+            session_id = self.session_id(force=force)
+            url = (
+                f"{HRTiDefaults.API_URL}/{path}/session_id/{session_id}"
+                f"/access_token/{self.get_access_token()}{suffix}"
+            )
+            with safe_errors(path):
+                resp = getattr(self.http_manager, method)(
+                    url, headers=self.build_headers(), operation="api",
+                    raise_for_status=False, **kw
+                )
+                if resp.status_code == 429:
+                    raise RateLimitError(f"{_LABEL}: {path} rate limited")
+                if resp.status_code in (401, 403, 406):
+                    continue
+                if resp.status_code >= 400:
+                    raise ServerError(f"{_LABEL}: {path} HTTP {resp.status_code}")
+                return resp.json()
+        raise SessionExpiredError(f"{_LABEL}: the server refused the session. Log in again.")
+
+    # -- profiles ------------------------------------------------------
     @property
-    def profile_id(self) -> Optional[str]:
-        """None until stored: no capture yet shows where the server sends it."""
+    def selected_profile_id(self) -> Optional[str]:
+        """The profile chosen by the user, None = the account's default."""
         return self._state().get(_PROFILE)
+
+    def set_profile_id(self, profile_id: Optional[str]) -> None:
+        self._update(**{_PROFILE: profile_id})
+
+    def profile_list(self) -> List[Dict[str, Any]]:
+        data = self.user_call("get", "user/profile_list", "/format/json")
+        profiles = data.get("profile") if isinstance(data, dict) else None
+        if not profiles:
+            raise ServerError(f"{_LABEL}: no profiles in the answer")
+        return profiles
+
+    def default_profile_id(self) -> str:
+        for profile in self.profile_list():
+            if str(profile.get("is_default")) == "1":
+                return str(profile["id"])
+        raise ServerError(f"{_LABEL}: no default profile")
+
+    @property
+    def profile_id(self) -> str:
+        return self.selected_profile_id or self.default_profile_id()
 
     def build_headers(self) -> Dict[str, str]:
         # The API authenticates through the URL, not through headers.
