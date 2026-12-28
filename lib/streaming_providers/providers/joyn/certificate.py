@@ -13,5 +13,10 @@ def resolve_server_certificate(http_manager, certificate_url: str):
     """
     response = http_manager.get(certificate_url)
     response.raise_for_status()
+    logger.debug(
+        f"cert bytes: len={len(response.content)}, "
+        f"first16={response.content[:16].hex()}, "
+        f"type={type(response.content).__name__}"
+    )
     cert_der = extract_pb_field(response.content, 4)
     return base64.b64encode(cert_der).decode("ascii")
