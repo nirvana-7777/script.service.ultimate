@@ -37,6 +37,63 @@ def _parse_expiry(value: str) -> float:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
+def _join_flight(html: str) -> str:
+    """All ``self.__next_f.push([1,"..."])`` chunks, unescaped and joined."""
+    chunks: List[str] = []
+    for raw in _FLIGHT_CHUNK.findall(html or ""):
+        try:
+            chunks.append(json.loads('"' + raw + '"'))
+        except ValueError:
+            continue
+    return "".join(chunks)
+
+
+def parse_curated_lanes(html: str, canonical: str) -> List[Tuple[str, str, List[Dict[str, Any]]]]:
+    """
+    [(lane key, title, item nodes)] of a curated collection page.
+
+    Only titled horizontal lanes with items; promos, dynamic and grid modules
+    are left out. The lane key is the last "#" part of the module id.
+    """
+    flight = _join_flight(html)
+    marker = '"collection":{"canonical":%s' % json.dumps(canonical)
+    start = flight.find(marker)
+    if start < 0:
+        raise ValueError(f"page data of {canonical} not found")
+    collection, _ = json.JSONDecoder().raw_decode(flight, start + len('"collection":'))
+
+    lanes: List[Tuple[str, str, List[Dict[str, Any]]]] = []
+    for module in (collection.get("modules") or {}).get("nodes") or []:
+        if module.get("__typename") != ZdfDefaults.KIDS_LANE_TYPE:
+            continue
+        key = str(module.get("id") or "").rsplit("#", 1)[-1]
+        title = (module.get("title") or "").strip()
+        nodes = (module.get("items") or {}).get("nodes") or []
+        if key and title and nodes:
+            lanes.append((key, title, nodes))
+    if not lanes:
+        raise ValueError(f"no lanes in page data of {canonical} (layout changed?)")
+    return lanes
+
+
+def vod_entry_from_lane_node(node: Dict[str, Any], provider_name: str):
+    """
+    (entry, ptmd hint) for one lane item, or None for what is not VOD (live
+    stream, links to other curated / brand pages).
+    """
+    if node.get("collectionType"):
+        return vod_entry_from_smart_collection(node, provider_name)
+    if node.get("contentType") not in ("EPISODE", "CLIP"):
+        return None
+    series = node.get("smartCollection") or {}
+    item, hint = vod_item_from_episode(
+        node, provider_name, series.get("canonical") or "", series.get("title") or ""
+    )
+    if not series.get("canonical"):
+        item.series_id = None
+    return item, hint
+
+
 def parse_flight_tokens(html: str) -> Dict[str, Tuple[str, float]]:
     """
     {kind: (token, expires_at_unix)} from the zdf.de start page.
@@ -46,13 +103,7 @@ def parse_flight_tokens(html: str) -> Dict[str, Tuple[str, float]]:
     result. Kinds that are missing or malformed are simply absent; the caller
     decides what an incomplete result means.
     """
-    chunks: List[str] = []
-    for raw in _FLIGHT_CHUNK.findall(html or ""):
-        try:
-            chunks.append(json.loads('"' + raw + '"'))
-        except ValueError:
-            continue
-    flight = "".join(chunks)
+    flight = _join_flight(html)
 
     tokens: Dict[str, Tuple[str, float]] = {}
     for name, kind in ZdfDefaults.FLIGHT_TOKEN_NAMES.items():

@@ -183,6 +183,13 @@ class ZdfDefaults:
     # Image layouts, best first, for logo/teaser pictures.
     IMAGE_LAYOUT_ORDER = ("dim1280X720", "dim768X432", "dim640X720", "dim384X216", "original")
 
+    # "Kinder" is a curated page, not a MetaCollection: its lanes are read from
+    # the server-rendered page data (same source format as the tokens).
+    KIDS_URL = "https://www.zdf.de/kinder"
+    KIDS_PAGE_CANONICAL = "curated-collection-zdftivi-startseite-100"
+    KIDS_LANE_TYPE = "StaticHorizontalCluster"
+    KIDS_PAGE_TTL = 600.0
+
     # Root of the VOD tree (static: the /kategorien page lists the same
     # collections; scraping it buys nothing but breakage). Curated
     # collections (Nachrichten, Sport, Barrierefrei), A-Z and Live&TV are

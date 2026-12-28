@@ -507,6 +507,12 @@ the `Channel` where you know it at list time (§13).
   returned in full — that silently truncates the list. Record per endpoint in the
   brief which ones honour the offset and what the v1 default size was.
 
+**Catalogue from a server-rendered page** (ZDF "Kinder"): when a section has no
+API, the page data can be the source. Join the Next.js flight chunks before
+parsing, anchor on a stable content key (not build ids or `_rsc`), treat a page
+without the expected structure as a failure (`ServerError`, not cached) and keep
+the parser apart from the API parsers. Details: `zdf/README.md`.
+
 ### 6.3 `EpgManager`
 
 * `epg_window -> (past_days, future_days)`; **`(0, 0)` = no EPG and is the

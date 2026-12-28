@@ -9,6 +9,8 @@ catchup. Everything except favourites / bookmarks works anonymously and keeps
 doing so: without credentials nothing logs in.
 
 Known limitations:
+  * The VOD folder "Kinder" is read from the server-rendered page
+    zdf.de/kinder (no API); a layout change breaks only that folder.
   * Streams are geo-limited to Germany; a ProxyConfig only affects the
     Python-side API calls. The manifest and segment fetches are made by
     inputstream.adaptive inside Kodi and do not use it.
@@ -79,6 +81,7 @@ class ZdfProvider(ManagedProvider):
         # 4. caches (provider-owned, borrowed by the manager)
         self._ptmd_cache: Dict[str, Tuple[str, float]] = {}
         self._vod_ptmd_cache: Dict[str, Tuple[str, float]] = {}
+        self._vod_kids_cache: Dict[str, Tuple[float, list]] = {}
         # 4b. events: not a ManagedProvider manager (no ABC), owned and used directly
         self.event_manager = ZdfEventManager(
             http_manager=self.http_manager,
@@ -106,6 +109,7 @@ class ZdfProvider(ManagedProvider):
             country=self.country,
             config=self.provider_config,
             ptmd_cache=self._vod_ptmd_cache,
+            kids_cache=self._vod_kids_cache,
         )
 
     def _build_favorites(self) -> ZdfFavoritesManager:
