@@ -20,13 +20,20 @@ deliberately differ.
 Routing: handles_content_id() is the cheap pure pre-filter (README §7). It is the
 mirror image of JoynVodManager.handles_content_id — both call ids.is_vod_id() —
 so a VOD id is never handed to this manager first.
+
+Playout routing:
+  LINEAR / EVENT channels      -> /v1/channel/{id}/playlist      (channel entitlement token)
+  ON_DEMAND channels (odc-*)   -> /v1/asset/{a_...}/playlist     (VOD entitlement token)
+The asset id for ON_DEMAND channels is epgEvents[].program.video.id from the
+LIVE_CHANNELS (LiveChannelsAndEpg) response; it is cached at get_channels()
+time in `_playout_targets` and read by `_playout()`.
 """
 
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from .certificate import resolve_server_certificate
-from ...base.errors import BadRequestError
+from ...base.errors import BadRequestError, NotFoundError
 from ...base.managers import ChannelManager
 from ...base.models import DRMConfig
 from ...base.utils.logger import logger
@@ -45,6 +52,7 @@ from .constants import (
     MODE_VOD,
     PLAYOUT_CACHE_TTL,
     PROVIDER_NAME,
+    STREAM_TYPE_ON_DEMAND,
 )
 from .drm import build_widevine_config
 from .ids import is_live_id, is_vod_id
@@ -74,6 +82,10 @@ class JoynChannelManager(ChannelManager):
         # extras AFTER super(), never passed to it
         self._entitlement = entitlement
         self._playout_cache = playout_cache if playout_cache is not None else {}
+        # channel_id -> (stream_type, asset_id); populated by get_channels(),
+        # read by _playout(). asset_id is the a_... id for ON_DEMAND channels,
+        # None for LINEAR/EVENT.
+        self._playout_targets: Dict[str, Tuple[str, Optional[str]]] = {}
         logger.info(f"[JoynChannelManager] Initialised for country={self.country}")
 
     # ------------------------------------------------------------------
@@ -134,11 +146,7 @@ class JoynChannelManager(ChannelManager):
 
     def _playout(self, content_id: str, video_config: Optional[Dict] = None) -> JoynPlayout:
         if is_vod_id(content_id):
-            # handles_content_id() should have kept this out; reaching it means a
-            # caller bypassed the router. A malformed *request*, not a server fault.
-            raise BadRequestError(
-                f"Joyn: {content_id!r} is a VOD id, not a live channel id"
-            )
+            raise BadRequestError(f"Joyn: {content_id!r} is a VOD id, not a live channel id")
 
         now = time.time()
         key = f"{content_id}:{video_config_fingerprint(video_config)}"
@@ -147,27 +155,39 @@ class JoynChannelManager(ChannelManager):
             return cached[0]
 
         with transport_errors(f"playout for {content_id}", "Joyn"):
-            resolved_id, entitlement_token = self._entitlement.get_channel_entitlement_token(
-                content_id
-            )
+            cached_target = self._playout_targets.get(content_id)
+            if cached_target is None and content_id.startswith("odc-"):
+                # odc- prefix is the on-demand-collection marker: always an
+                # asset target. If get_channels() hasn't run yet there is no
+                # EPG asset id to use — fail loudly rather than 404 against
+                # /v1/channel/odc-.../playlist.
+                raise NotFoundError(
+                    f"Joyn: {content_id!r} is an on-demand channel but no EPG "
+                    f"asset id is cached (call get_channels() first)"
+                )
+            stream_type, asset_id = cached_target or ("LINEAR", None)
+
+            if stream_type == STREAM_TYPE_ON_DEMAND and asset_id:
+                entitlement_token = self._entitlement.get_entitlement_token(
+                    content_id=asset_id, content_type=CONTENT_TYPE_VOD
+                )
+                url = JOYN_STREAMING_ENDPOINTS["ASSET_PLAYLIST"].format(asset_id=asset_id)
+            else:
+                resolved_id, entitlement_token = self._entitlement.get_channel_entitlement_token(content_id)
+                url = JOYN_STREAMING_ENDPOINTS["PLAYLIST"].format(channel_id=resolved_id)
+
             video_payload = create_video_payload(video_config)
             signature = build_signature(entitlement_token, video_payload)
-            url = JOYN_STREAMING_ENDPOINTS["PLAYLIST"].format(channel_id=resolved_id)
             url += f"?signature={signature}"
-            response = self.http_manager.post(
-                url,
-                operation="manifest",
-                headers=self.config.api_headers(entitlement_token),
-                data=video_payload,
-                timeout=DEFAULT_REQUEST_TIMEOUT,
-            )
-            response.raise_for_status()   # no-op when the HTTP manager already raised
-            playout = JoynPlayout.from_playlist_response(
-                response.json(), entitlement_token
-            )
 
-        # Evict expired entries on insert: the dict is keyed by id x video-config
-        # and would otherwise only ever grow.
+            response = self.http_manager.post(
+                url, operation="manifest",
+                headers=self.config.api_headers(entitlement_token),
+                data=video_payload, timeout=DEFAULT_REQUEST_TIMEOUT,
+            )
+            response.raise_for_status()
+            playout = JoynPlayout.from_playlist_response(response.json(), entitlement_token)
+
         for stale in [k for k, (_, ts) in self._playout_cache.items()
                       if (now - ts) >= PLAYOUT_CACHE_TTL]:
             self._playout_cache.pop(stale, None)
@@ -240,6 +260,8 @@ class JoynChannelManager(ChannelManager):
             except (KeyError, TypeError, AttributeError, ValueError) as exc:
                 logger.warning(f"Joyn: skipping malformed channel entry: {exc!r}")
                 continue
+            stream_type, asset_id = self._playout_target(stream_data)
+            self._playout_targets[channel.channel_id] = (stream_type, asset_id)
             channels.append(channel.to_streaming_channel(provider_name=PROVIDER_NAME))
         logger.info(f"Joyn: fetched {len(channels)} channels for country {self.country}")
         return channels
@@ -268,3 +290,29 @@ class JoynChannelManager(ChannelManager):
         if stream_data.get("eventStream"):
             channel.raw_data["is_event_stream"] = True
         return channel
+
+    @staticmethod
+    def _playout_target(stream_data: Dict) -> Tuple[str, Optional[str]]:
+        """
+        Returns (stream_type, asset_id).
+
+        asset_id is the a_... id for ON_DEMAND channels, None for LINEAR/EVENT.
+        For ON_DEMAND channels the program is a Movie/Episode and
+        program.video.id is the playable asset; LINEAR/EVENT programs are
+        EpgEntry objects with no video field.
+        """
+        stream_type = stream_data.get("type", "LINEAR")
+        asset_id = None
+        if stream_type == STREAM_TYPE_ON_DEMAND:
+            now = time.time()
+            events = stream_data.get("epgEvents") or []
+            active = next(
+                (e for e in events if e.get("startDate", 0) <= now < e.get("endDate", 0)),
+                None,
+            )
+            for event in ([active] if active else []) + events:
+                vid = (event.get("program") or {}).get("video", {}).get("id")
+                if vid and vid.startswith("a_"):
+                    asset_id = vid
+                    break
+        return stream_type, asset_id
