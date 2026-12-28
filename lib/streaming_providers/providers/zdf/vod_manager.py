@@ -7,7 +7,6 @@ Tree (content_id grammar: see vod_ids.py):
     ""                root: Serien, Filme, Dokus, ... + "Sender" + "Genres & mehr"
     root:channels     content-owner collections (ZDF, ZDFneo, 3sat, ...)
     root:genres       genre / publication-form / fsk collections
-    root:kinder       lanes of zdf.de/kinder -> kinder:<laneKey> (server-rendered page)
     meta:<id>         list of a MetaCollection: movies (VodItem) and series (VodCategory)
     series:<canonical>
                       several seasons -> one VodCategory per season;
@@ -51,13 +50,11 @@ from .constants import (
 )
 from .models import (
     ZdfPlayout,
-    parse_curated_lanes,
     parse_meta_collection,
     parse_search_results,
     parse_season_episodes,
     parse_seasons,
     ptmd_path_from_video,
-    vod_entry_from_lane_node,
     vod_entry_from_smart_collection,
     vod_item_from_episode,
 )
@@ -83,7 +80,6 @@ class ZdfVodManager(VodManager):
         # Provider-owned dict, borrowed by reference: content_id -> (ptmd path, ts).
         self._ptmd_cache = ptmd_cache if ptmd_cache is not None else {}
         self._cache_lock = threading.Lock()
-        self._kids: Optional[Tuple[float, list]] = None
 
     # ------------------------------------------------------------------
     # Routing
@@ -146,10 +142,6 @@ class ZdfVodManager(VodManager):
         kind, value = vod_ids.parse(content_id)
         if kind == "":
             return self._root_page()
-        if content_id == vod_ids.ROOT_KIDS:
-            return self._kids_page()
-        if kind == "kinder":
-            return self._kids_lane_page(value, cursor, page_size)
         if kind == "root":
             return self._static_page(content_id)
         if kind == "meta":
@@ -174,7 +166,6 @@ class ZdfVodManager(VodManager):
             self._folder(title, vod_ids.meta_id(collection_id))
             for collection_id, title in ZdfDefaults.VOD_ROOT_COLLECTIONS
         ]
-        entries.append(self._folder("Kinder", vod_ids.ROOT_KIDS))
         entries.append(self._folder("Sender", vod_ids.ROOT_CHANNELS))
         entries.append(self._folder("Genres & mehr", vod_ids.ROOT_GENRES))
         return VodPage(entries=entries, total=len(entries))
@@ -188,57 +179,6 @@ class ZdfVodManager(VodManager):
             raise NotFoundError(f"{_PROVIDER}: unknown VOD folder {content_id!r}")
         entries = [self._folder(t, vod_ids.meta_id(cid)) for cid, t in source]
         return VodPage(entries=entries, total=len(entries))
-
-    # ------------------------------------------------------------------
-    # Kinder (curated page)
-    # ------------------------------------------------------------------
-    def _kids_lanes(self) -> list:
-        with self._cache_lock:
-            cached = self._kids
-        if cached and time.time() - cached[0] < ZdfDefaults.KIDS_PAGE_TTL:
-            return cached[1]
-        with transport_errors("Kinder page", _PROVIDER):
-            resp = self.http_manager.get(
-                ZdfDefaults.KIDS_URL,
-                headers=self.config.page_headers(),
-                operation="api",
-            )
-            lanes = parse_curated_lanes(resp.text, ZdfDefaults.KIDS_PAGE_CANONICAL)
-        with self._cache_lock:
-            self._kids = (time.time(), lanes)
-        return lanes
-
-    def _kids_page(self) -> VodPage:
-        entries = [
-            self._folder(title, vod_ids.PREFIX_KIDS + key)
-            for key, title, _nodes in self._kids_lanes()
-        ]
-        return VodPage(entries=entries, total=len(entries))
-
-    def _kids_lane_page(self, key: str, cursor: Optional[str], page_size: int) -> VodPage:
-        nodes = next((n for k, _t, n in self._kids_lanes() if k == key), None)
-        if nodes is None:
-            raise NotFoundError(f"{_PROVIDER}: unknown Kinder lane {key!r}")
-        entries: List[Any] = []
-        for node in nodes:
-            try:
-                result = vod_entry_from_lane_node(node, _NAME)
-            except _SKIP as exc:
-                logger.warning(f"{_PROVIDER}: skipping malformed lane entry: {exc!r}")
-                continue
-            if result is None:
-                continue
-            entry, hint = result
-            self._remember(hint)
-            entries.append(entry)
-        # The page carries the whole lane; paging is local (cursor = offset).
-        offset = int(cursor) if cursor and cursor.isdigit() else 0
-        end = offset + max(1, page_size)
-        return VodPage(
-            entries=entries[offset:end],
-            next_cursor=str(end) if end < len(entries) else None,
-            total=len(entries),
-        )
 
     def _meta_page(self, collection_id: str, cursor: Optional[str], page_size: int) -> VodPage:
         first = max(1, min(page_size, ZdfDefaults.META_PAGE_SIZE))

@@ -5,8 +5,6 @@ VOD content_id grammar of the ZDF provider (the ONE place that knows it).
     ""                       root
     root:channels            "Sender" folder (content-owner collections)
     root:genres              "Genres & mehr" folder (genre / pub-form / fsk collections)
-    root:kinder              "Kinder" folder (lanes of the curated page zdf.de/kinder)
-    kinder:<laneKey>         the entries of one of those lanes
     meta:<collectionId>      MetaCollection list, e.g. meta:pub-form-10004 (Filme)
     series:<canonical>       a series: seasons (or, with one season, its episodes)
     season:<canonical>~<id>  the episodes of one season (<id> = season id, NOT its number)
@@ -25,16 +23,13 @@ from typing import Optional, Tuple
 ROOT_CHANNELS = "root:channels"
 ROOT_GENRES = "root:genres"
 
-ROOT_KIDS = "root:kinder"
-
 PREFIX_ROOT = "root:"
-PREFIX_KIDS = "kinder:"
 PREFIX_META = "meta:"
 PREFIX_SERIES = "series:"
 PREFIX_SEASON = "season:"
 PREFIX_VIDEO = "video:"
 
-_PREFIXES = (PREFIX_ROOT, PREFIX_META, PREFIX_SERIES, PREFIX_SEASON, PREFIX_VIDEO, PREFIX_KIDS)
+_PREFIXES = (PREFIX_ROOT, PREFIX_META, PREFIX_SERIES, PREFIX_SEASON, PREFIX_VIDEO)
 SEASON_SEP = "~"
 
 
