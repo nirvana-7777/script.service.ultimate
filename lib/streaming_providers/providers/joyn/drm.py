@@ -24,11 +24,14 @@ import json
 from typing import Any, Optional
 
 from ...base.models import DRMConfig, DRMSystem, LicenseConfig
+from ...base.utils.base64 import normalize_base64
 
 
 def build_widevine_config(
     config: Any, license_url: str, certificate_url: Optional[str] = None
 ) -> DRMConfig:
+    if certificate_url:
+        certificate_url = normalize_base64(certificate_url)
     return DRMConfig(
         system=DRMSystem.WIDEVINE,
         priority=1,   # single system per content; explicit per README §11
