@@ -56,6 +56,7 @@ from ...base.utils.logger import logger
 from ...base.utils.transport import transport_errors
 from ...base.vod import VodPage
 from .drm import build_widevine_config
+from .certificate import resolve_server_certificate
 from .ids import is_vod_id
 from .images import extract_image_set
 from .signing import build_signature, create_video_payload, video_config_fingerprint
@@ -1321,8 +1322,19 @@ class JoynVodManager(VodManager):
 
                 license_url = playlist_data.get("licenseUrl")
                 if license_url:
+                    cert_url = playlist_data.get("certificateUrl")
+                    cert_b64 = None
+                    if cert_url:
+                        try:
+                            cert_b64 = resolve_server_certificate(
+                                self.http_manager, cert_url
+                            )
+                        except (KeyError, ValueError) as exc:
+                            logger.warning(
+                                f"Joyn: could not extract server certificate for {video_id}: {exc!r}"
+                            )
                     result["drm_configs"] = [build_widevine_config(
-                        self.config, license_url, playlist_data.get("certificateUrl")
+                        self.config, license_url, cert_b64
                     )]
 
                 self._cache[cache_key] = {"timestamp": time.time(), "data": result}
