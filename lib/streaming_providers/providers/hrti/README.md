@@ -60,7 +60,7 @@ The fix belongs in the base (mask path segments after `access_token/` and
 
 Catalogue categories 5, 87, 88, 11, 92 (ids from menu/list; only 87 is verified
 to return playable rows), their rows, series, seasons, episodes; playback through
-`video/get_streaming_url`. Open: search. Unverified: image formats other than poster, whether the category answer carries the video objects
+`video/get_streaming_url`. Search uses `vod_catalog/search/.../content_types/<type>/all/<term>` (paging captured for episodes only). Unverified: image formats other than poster, whether the category answer carries the video objects
 (else one request per title), the row limit of 100, and `rev-...` changing.
 
 ## Profiles and favorites

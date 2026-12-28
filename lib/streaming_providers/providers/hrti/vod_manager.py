@@ -18,6 +18,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from ...base.errors import (
     ProviderError,
@@ -41,6 +42,13 @@ _ROW = re.compile(r"row_(\d+)_(\d+)_(\d+)")
 _SERIES = re.compile(r"series_(\d+)")
 _SEASON = re.compile(r"season_(\d+)_(\d+)")
 _VIDEO = re.compile(r"video_(\d+)")
+_SEARCH_CURSOR = re.compile(r"(\d+):(\d+)")
+# one request per type, in this order; "linear" hits are channels, not VOD
+_SEARCH_TYPES = ("serie", "vod", "episode")
+_SEARCH_OPTIONS = (
+    "legacy_search/false/exact_match/true/kids_mode/false/advanced_search/true"
+    "/epg_program_sort_catchup/true/split_content/true"
+)
 _NUMBERS = re.compile(r"\|\s*S(\d+)\s*E(\d+)")
 
 
@@ -239,6 +247,49 @@ class HRTiVodManager(VodManager):
                 next_cursor=str(offset + page_size) if len(videos) >= page_size else None,
             )
         return VodPage()
+
+    # -- search ----------------------------------------------------------
+    def _search_type(self, content_type: str, term: str, offset: int, limit: int):
+        """(videos in relevance order, ids consumed, total hits) of one type."""
+        data = self._catalogue(
+            f"limit/{limit}/offset/{offset}/{_SEARCH_OPTIONS}"
+            f"/content_types/{content_type}/all/{term}"
+        )
+        known = _videos(data)
+        ids = [
+            str(i)
+            for row in data.get("video_listings") or []
+            for a in row.get("alternatives") or []
+            for i in a.get("list") or []
+        ] or list(known)
+        videos = [known[i] for i in ids if i in known]
+        if content_type == "serie":
+            videos = [{**v, "series": True} for v in videos]
+        return videos, len(ids), to_int(data.get("total_results")) or 0
+
+    def search_vod(self, query: str, cursor: Optional[str] = None,
+                   page_size: int = 24, **kw: Any) -> VodPage:
+        """Series, then videos, then episodes. Cursor: "<type index>:<offset>"."""
+        # the term is a path segment; an encoded slash is not safe there either
+        term = quote(" ".join(str(query).replace("/", " ").split()), safe="")
+        if not term:
+            return VodPage()
+        match = _SEARCH_CURSOR.fullmatch(cursor or "")
+        index, offset = (int(match[1]), int(match[2])) if match else (0, 0)
+        page_size = max(1, page_size)
+
+        entries: List[Any] = []
+        while index < len(_SEARCH_TYPES) and len(entries) < page_size:
+            videos, count, total = self._search_type(
+                _SEARCH_TYPES[index], term, offset, page_size - len(entries)
+            )
+            entries.extend(self._entry(v) for v in videos)
+            offset += count
+            if not count or offset >= total:
+                index, offset = index + 1, 0
+
+        more = index < len(_SEARCH_TYPES)
+        return VodPage(entries=entries, next_cursor=f"{index}:{offset}" if more else None)
 
     # -- playback --------------------------------------------------------
     def _request_stream(self, video_id: str, force_session: bool) -> Optional[Dict[str, Any]]:
