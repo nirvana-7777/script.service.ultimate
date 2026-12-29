@@ -167,7 +167,7 @@ def setup_vod_routes(app, manager):
     @app.route("/api/providers/<provider>/vod/search", method="GET")
     def search_vod(provider):
         """Search the VOD catalogue of a single provider."""
-        query = request.query.get("q", "").strip()
+        query = request.query.getunicode("q", "").strip()
         if not query:
             response.status = 400
             return {"error": "Missing required query parameter 'q'", "provider": provider}
@@ -202,7 +202,7 @@ def setup_vod_routes(app, manager):
     @app.route("/api/vod/search", method="GET")
     def search_all_vod():
         """Search the VOD catalogue across all enabled providers."""
-        query = request.query.get("q", "").strip()
+        query = request.query.getunicode("q", "").strip()
         if not query:
             response.status = 400
             return {"error": "Missing required query parameter 'q'"}
