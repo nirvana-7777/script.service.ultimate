@@ -15,8 +15,8 @@ def build_widevine_config(
 
     `server_certificate_b64` must be Base64-encoded certificate data
     (DER -> base64), or None. Callers are responsible for obtaining the
-    certificate (fetching the URL, extracting the protobuf field,
-    Base64-encoding the DER) and for any padding normalisation.
+    certificate (fetching the URL and Base64-encoding the response
+    unchanged) and for any padding normalisation.
     """
     return DRMConfig(
         system=DRMSystem.WIDEVINE,

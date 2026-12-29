@@ -10,7 +10,7 @@ from .provider import StreamingProvider
 from .utils.logger import logger
 
 _CAPABILITY_NAMES = (
-    "channels", "vod", "epg", "recordings", "favorites", "bookmarks",
+    "channels", "vod", "search", "epg", "recordings", "favorites", "bookmarks",
     "catchup", "drm", "profiles",
 )
 

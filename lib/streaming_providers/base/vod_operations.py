@@ -188,9 +188,9 @@ class VodOperations:
         self, query: str, **kwargs
     ) -> Dict[str, List[Union[VodCategory, VodItem]]]:
         """
-        Search the VOD catalogue across all enabled providers that implement VOD.
+        Search the VOD catalogue across all enabled providers that implement search.
 
-        Providers that return implements_vod=False are silently skipped.
+        Providers that return implements_search=False are silently skipped.
         Only fetches the first page of results per provider — callers that
         need subsequent pages should use search_vod directly.
 
@@ -212,7 +212,7 @@ class VodOperations:
         for name in enabled:
             try:
                 provider = self.registry.get_provider(name)
-                if not getattr(provider, "implements_vod", False):
+                if not getattr(provider, "implements_search", False):
                     continue
                 node = self.search_vod(name, query=query, **kwargs)
                 entries = node["entries"]

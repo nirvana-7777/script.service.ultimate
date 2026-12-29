@@ -206,6 +206,10 @@ class ManagedProvider(StreamingProvider):
         return self.vod is not None
 
     @property
+    def implements_search(self) -> bool:
+        return self.vod is not None and self.vod.implements_search
+
+    @property
     def implements_epg(self) -> bool:
         # Manager present AND it reports EPG (declared EPG_CAPABILITIES, else
         # epg_window != (0, 0)). Informational: EPGOperations routes on

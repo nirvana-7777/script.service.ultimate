@@ -15,6 +15,11 @@ class ProviderVodMixin:
         """
         return False
 
+    @property
+    def implements_search(self) -> bool:
+        """True if the provider overrides search_vod. Override to decide otherwise."""
+        return type(self).search_vod is not ProviderVodMixin.search_vod
+
     def get_vod_category(self, content_id: str = "", **kwargs) -> List:
         """
         Return the children of a VOD tree node.

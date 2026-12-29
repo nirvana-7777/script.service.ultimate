@@ -13,6 +13,8 @@ keyed by it).
 
 from typing import Optional
 
+from ..globals import get_identity
+
 
 class ExampleDefaults:
     PROVIDER_NAME = "example"
@@ -35,7 +37,8 @@ class ExampleDefaults:
     PATH_PLAYOUT = "/v1/playout/{channel_id}"
 
     # --- Headers -------------------------------------------------------
-    USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"
+    # MUST come from the global service (README §10). Never a literal.
+    USER_AGENT = get_identity("linux", "chrome").user_agent
     TIMEOUT = 30
 
     # --- Auth ----------------------------------------------------------

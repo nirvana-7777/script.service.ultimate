@@ -62,6 +62,11 @@ class VodManager(ManagerBase):
         """
         return True
 
+    @property
+    def implements_search(self) -> bool:
+        """True if this manager overrides search_vod. Override to decide otherwise."""
+        return type(self).search_vod is not VodManager.search_vod
+
     # ------------------------------------------------------------------
     # Abstract
     # ------------------------------------------------------------------

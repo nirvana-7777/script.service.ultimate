@@ -203,17 +203,18 @@ class JoynChannelManager(ChannelManager):
 
     def get_channel_drm(self, content_id: str, **kw: Any) -> List[DRMConfig]:
         playout = self._playout(content_id, kw.get("video_config"))
-        if not playout.license_url or not playout.certificate_url:
+        if not playout.license_url:
             return []
-        try:
-            cert_b64 = resolve_server_certificate(
-                self.http_manager, playout.certificate_url
-            )
-        except (KeyError, ValueError) as exc:
-            logger.warning(
-                f"Joyn: could not extract server certificate for {content_id}: {exc!r}"
-            )
-            return []
+        cert_b64 = None
+        if playout.certificate_url:
+            try:
+                cert_b64 = resolve_server_certificate(
+                    self.http_manager, playout.certificate_url
+                )
+            except (KeyError, ValueError) as exc:
+                logger.warning(
+                    f"Joyn: could not load server certificate for {content_id}: {exc!r}"
+                )
         return [build_widevine_config(
             self.config, playout.license_url, cert_b64
         )]

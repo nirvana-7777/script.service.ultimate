@@ -1072,6 +1072,27 @@ persist only on success.
   `use_tls_impersonation` (curl_cffi, ignored under Kodi), accept headers. Use
   them instead of ad-hoc header hacks.
 
+### User-Agent: MUST come from the global service
+
+Every provider MUST take its User-Agent from `providers/globals.py`
+(`get_identity(os, browser)` or `get_user_agent(os, browser)`). Never write a
+browser or Dalvik User-Agent string literal in a provider: it goes stale, while
+the global service fetches the current Chrome version (with a fallback).
+
+```python
+from ..globals import get_identity
+
+_IDENTITY = get_identity("linux", "chrome")   # in constants.py
+
+USER_AGENT = _IDENTITY.user_agent
+```
+
+Derive client hints and version fields from the same identity
+(`sec_ch_ua`, `sec_ch_ua_platform`, `chrome_major`). Firefox is not supported by
+the service. If the upstream needs a User-Agent the service cannot produce (e.g.
+a fixed app identifier), add it to `globals.py`, or document the reason next to
+the constant.
+
 ### API headers vs stream (CDN) headers
 
 Keep two builders in `constants.py`: `api_headers(token=None)` and
@@ -1081,7 +1102,7 @@ Sending API headers (JSON `Content-Type`, tenant ids, tokens) to the CDN is nois
 best and a token leak at worst.
 
 **Client hints.** Derive `User-Agent` and every `sec-ch-ua*` header from **one**
-constant (browser name + version + platform). A `User-Agent` that disagrees with the
+`BrowserIdentity`. A `User-Agent` that disagrees with the
 client hints is a WAF signal.
 
 ### `HEADERS_FROM_MANAGERS` — decide explicitly
@@ -1941,7 +1962,8 @@ before it is merged. Two are implemented as patches (below); the rest are propos
 - [ ] `handles_content_id` on **every** id-taking manager; one pure `ids.py`; exactly one manager claims each sample id
 - [ ] No declared extra left unused
 - [ ] Every docstring promise ("the provider wires …") has code and a test
-- [ ] `User-Agent` and `sec-ch-ua*` derived from one constant
+- [ ] `User-Agent` comes from `providers/globals.py`, no literal (§10)
+- [ ] `User-Agent` and `sec-ch-ua*` derived from one `BrowserIdentity`
 - [ ] One shared DRM builder when more than one manager builds DRM
 - [ ] Retry loops: only `ServerError`/untyped retried, other `ProviderError`s propagate unchanged (test per manager)
 - [ ] Authenticator raises typed `AuthError` for rejected credentials/MFA; managers use `require()`/`get_access_token()`, never `ensure()`

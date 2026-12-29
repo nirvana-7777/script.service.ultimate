@@ -4,6 +4,7 @@ DRM Configuration Model
 Main configuration class that combines DRM system, PSSH data, and license config.
 """
 
+import base64
 from dataclasses import dataclass, replace
 from typing import Dict, Optional, Sequence
 
@@ -58,6 +59,27 @@ class DRMConfig:
     secure_decoder: Optional[bool] = None
     force_single_session: Optional[bool] = None
     optional_key_req_params: Optional[dict] = None
+
+    def __post_init__(self) -> None:
+        """Drop a Widevine server certificate the CDM could not use."""
+        lic = self.license
+        if (self.system != DRMSystem.WIDEVINE or not lic
+                or not lic.server_certificate):
+            return
+        # Local imports: base.utils imports these models (import cycle).
+        from ...utils.base64 import normalize_base64
+        from ...utils.logger import logger
+        from ...utils.widevine import is_widevine_service_certificate
+
+        try:
+            raw = base64.b64decode(
+                normalize_base64(lic.server_certificate), validate=True
+            )
+        except ValueError:
+            raw = b""
+        if not is_widevine_service_certificate(raw):
+            logger.warning("Dropping invalid Widevine server certificate")
+            self.license = replace(lic, server_certificate=None)
 
     def validate(self) -> None:
         """
