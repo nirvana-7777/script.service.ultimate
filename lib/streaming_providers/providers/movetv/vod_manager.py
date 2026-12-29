@@ -17,14 +17,10 @@ move.tv VOD manager (browse only -- the API has no logged VOD playback yet).
                                    the API says has_next_page (the endpoint
                                    honours `page`); the page size is fixed by
                                    the API, page_size is ignored
+    search_vod(query, cursor, page_size) -> VodPage
+        get/all with `search`; same page cursor as above
     get_vod_manifest -> None, handles_content_id -> False: there is no VOD
     playback, so no id is ever routed here (ids.py).
-
-!! The four parsers below (_parse_filters, _parse_vod_page,
-!! _parse_page_components, _parse_component_items) were `pass` in the v1 file
-!! that was supplied for the migration. They now raise NotImplementedYetError
-!! instead of returning None. Paste the real bodies back in before enabling
-!! VOD (MoveTVProvider.VOD_BROWSE_ENABLED).
 """
 
 from __future__ import annotations
@@ -32,7 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from ...base.errors import BadRequestError, NotImplementedYetError
+from ...base.errors import BadRequestError
 from ...base.managers import VodManager
 from ...base.models.vod import VodCategory, VodItem
 from ...base.utils.logger import logger
@@ -42,12 +38,6 @@ from .constants import MoveTVConfig
 from .ids import category_node, content_type_node, parse_vod_node
 
 _NAME = MoveTVConfig.PROVIDER_NAME
-
-_MISSING_PARSER = (
-    "move.tv: {name} has no implementation (the file supplied for the "
-    "migration contained only a placeholder); restore the v1 parser body."
-)
-
 
 # ---------------------------------------------------------------------------
 # Filter / metadata dataclasses
@@ -350,20 +340,184 @@ class MoveTvVodManager(VodManager):
         )
 
     # ------------------------------------------------------------------
-    # Parsing helpers -- BODIES MISSING IN THE SUPPLIED v1 FILE (see docstring)
+    # Parsing helpers
     # ------------------------------------------------------------------
     def _parse_filters(self, data: Dict) -> VodFilters:
-        raise NotImplementedYetError(_MISSING_PARSER.format(name="_parse_filters"))
+        content = data.get("content", {})
+
+        content_types = [
+            VodContentType(
+                content_type_id=ct["contentTypeId"],
+                name=ct["name"],
+                adult=ct.get("adult"),
+            )
+            for ct in content.get("contentTypes", [])
+        ]
+
+        categories = [
+            VodCategory(
+                name=cat["name"],
+                content_id=str(cat["categoryId"]),
+                provider=_NAME,
+            )
+            for cat in content.get("categories", [])
+        ]
+
+        catalogs = [
+            VodCatalog(
+                catalog_id=c["catalogId"],
+                name=c["name"],
+                adult=bool(c.get("adult")),
+            )
+            for c in content.get("catalogs", [])
+        ]
+
+        tags = [
+            VodTag(tag_id=t["tagId"], name=t["name"], adult=t.get("adult"))
+            for t in content.get("tags", [])
+        ]
+
+        sort_types = [
+            VodSortType(sort=s["sort"], name=s["name"], adult=s.get("adult"))
+            for s in content.get("sortTypes", [])
+        ]
+
+        return VodFilters(
+            content_types=content_types,
+            categories=categories,
+            catalogs=catalogs,
+            tags=tags,
+            sort_types=sort_types,
+        )
 
     def _parse_vod_page(self, data: Dict, fallback_page: int) -> VodListing:
-        raise NotImplementedYetError(_MISSING_PARSER.format(name="_parse_vod_page"))
+        """
+        Parse a paginated /vod/get/all response.
+
+        Each item is a lightweight catalogue card -- full metadata (duration,
+        cast, manifest URL) requires a separate detail call via get_vod_item().
+        """
+        items: List[VodItem] = []
+
+        for raw in data.get("content", []):
+            picture = raw.get("picture") or {}
+            trailer = raw.get("trailer") or {}
+
+            logo_url = MoveTVConfig.build_image_url(
+                picture.get("poster") or picture.get("background")
+            )
+
+            sub_type = raw.get("contentSubTypeId")
+            content_type = (
+                "SERIES"
+                if sub_type == MoveTVConfig.CONTENT_SUB_TYPE_SERIES
+                else "MOVIE"
+            )
+
+            trailer_url: Optional[str] = None
+            if trailer.get("trailerId"):
+                trailer_url = (
+                    f"{MoveTVConfig.API_BASE_URL}/api/v2/content/trailer/"
+                    f"{trailer['trailerId']}"
+                )
+
+            items.append(
+                VodItem(
+                    name=raw["title"],
+                    content_id=str(raw["contentId"]),
+                    provider=_NAME,
+                    logo_url=logo_url,
+                    content_type=content_type,
+                    mode="vod",
+                    trailer_url=trailer_url,
+                    description=(
+                        f"IMDB: {raw['vodImdbRating']}"
+                        if raw.get("vodImdbRating")
+                        else None
+                    ),
+                )
+            )
+
+        return VodListing(
+            items=items,
+            current_page=data.get("currentPage") or fallback_page,
+            has_next_page=bool(data.get("nextPage")),
+        )
 
     @staticmethod
     def _parse_page_components(data: Dict) -> List[PageComponent]:
-        raise NotImplementedYetError(_MISSING_PARSER.format(name="_parse_page_components"))
+        """Parse the ordered component list from /content/page/get."""
+        components: List[PageComponent] = []
+
+        for raw in data.get("content", []):
+            hc_raw = raw.get("hasChildren") or {}
+            has_children = PageComponentChild(
+                children_type=hc_raw.get("childrenType", 0),
+                children_id=hc_raw.get("childrenId", 0),
+                button_title=hc_raw.get("buttonTitle"),
+            )
+            components.append(
+                PageComponent(
+                    component_id=raw["componentId"],
+                    component_design_id=raw["componentDesignId"],
+                    item_type_id=raw["itemTypeId"],
+                    component_type=raw["componentType"],
+                    length=raw["length"],
+                    adult=bool(raw.get("adult", 0)),
+                    title=raw.get("componentTitle"),
+                    background_color=raw.get("backgroundColor"),
+                    background=raw.get("background"),
+                    margin_top=raw.get("marginTop", 0),
+                    margin_bottom=raw.get("marginBottom", 0),
+                    has_children=has_children,
+                )
+            )
+
+        return components
 
     def _parse_component_items(self, data: Dict) -> List[ComponentItem]:
-        raise NotImplementedYetError(_MISSING_PARSER.format(name="_parse_component_items"))
+        """Parse the item cards from /content/component/get."""
+        items: List[ComponentItem] = []
+
+        for raw in data.get("content", []):
+            picture = raw.get("picture") or {}
+            meta = raw.get("meta") or {}
+            trailer = raw.get("trailer") or {}
+
+            logo_url = MoveTVConfig.build_image_url(
+                picture.get("poster") or picture.get("icon") or picture.get("background")
+            )
+
+            items.append(
+                ComponentItem(
+                    item_id=raw["itemId"],
+                    title=raw["title"],
+                    item_type_id=raw["itemTypeId"],
+                    provider=_NAME,
+                    description=raw.get("description"),
+                    logo_url=logo_url,
+                    background_url=MoveTVConfig.build_image_url(picture.get("background")),
+                    original_title_logo_url=MoveTVConfig.build_image_url(
+                        picture.get("originalTitleLogo")
+                    ),
+                    square_logo_url=MoveTVConfig.build_image_url(picture.get("squareLogo")),
+                    poster_mark_url=MoveTVConfig.build_image_url(picture.get("posterMark")),
+                    imdb_rating=meta.get("vodImdbRating"),
+                    release_year=meta.get("vodYear"),
+                    duration_seconds=meta.get("movieDuration"),
+                    age_rating=meta.get("rating"),
+                    subscribed=bool(meta.get("subscribed")),
+                    adult=bool(meta.get("adult")),
+                    audio_only=bool(meta.get("audioOnly")),
+                    live_id=meta.get("liveId"),
+                    live_name=meta.get("liveName"),
+                    live_icon=meta.get("liveIcon"),
+                    trailer_id=trailer.get("trailerId"),
+                    parent_id=raw.get("parentId", 0),
+                )
+            )
+
+        return items
 
     # ------------------------------------------------------------------
     # Public API -- VOD catalogue
@@ -660,10 +814,7 @@ class MoveTvVodManager(VodManager):
             return VodPage(entries=entries)
 
         # node[0] == "category": items, paged by the API's `page`
-        try:
-            page = int(cursor) if cursor else 1
-        except ValueError:
-            raise BadRequestError(f"move.tv: invalid VOD cursor {cursor!r}")
+        page = self._page_from_cursor(cursor)
         listing = self.get_vod_items(
             page=page,
             sort="newest",
@@ -671,6 +822,37 @@ class MoveTvVodManager(VodManager):
             category_id=node[2],
             content_type_id=content_type_id,
         )
-        next_cursor = str(listing.current_page + 1) if listing.has_next_page else None
         logger.info(f"{_NAME}: VOD category {node[2]} page {page} -> {len(listing.items)} items")
+        return self._to_vod_page(listing)
+
+    # ------------------------------------------------------------------
+    # VodManager: search
+    # ------------------------------------------------------------------
+    def search_vod(
+        self,
+        query: str,
+        cursor: Optional[str] = None,
+        page_size: int = 24,
+        **kw: Any,
+    ) -> VodPage:
+        query = (query or "").strip()
+        if not query:
+            return VodPage()
+        page = self._page_from_cursor(cursor)
+        listing = self.get_vod_items(page=page, search_query=query)
+        return self._to_vod_page(listing)
+
+    # ------------------------------------------------------------------
+    # Cursor <-> API page number
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _page_from_cursor(cursor: Optional[str]) -> int:
+        try:
+            return int(cursor) if cursor else 1
+        except ValueError:
+            raise BadRequestError(f"move.tv: invalid VOD cursor {cursor!r}")
+
+    @staticmethod
+    def _to_vod_page(listing: VodListing) -> VodPage:
+        next_cursor = str(listing.current_page + 1) if listing.has_next_page else None
         return VodPage(entries=list(listing.items), next_cursor=next_cursor)

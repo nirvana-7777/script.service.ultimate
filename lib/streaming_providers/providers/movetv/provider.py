@@ -43,12 +43,8 @@ class MoveTVProvider(ManagedProvider):
     # provider methods, so this is the same behaviour, now in the managers).
     HEADERS_FROM_MANAGERS: ClassVar[bool] = True
 
-    # The four VOD parsers are placeholders in the v1 source that was supplied
-    # for the migration (vod_manager.py). While False, the VOD manager is not
-    # registered as a capability (v1 never exposed VOD browsing through the
-    # backend either); the provider-specific get_vod_* methods below still work
-    # once the parsers are restored. Flip to True afterwards.
-    VOD_BROWSE_ENABLED: ClassVar[bool] = False
+    # Registers the VOD manager (browse + search). There is no VOD playback.
+    VOD_BROWSE_ENABLED: ClassVar[bool] = True
 
     @property
     def provider_name(self) -> str:
