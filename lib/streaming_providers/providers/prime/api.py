@@ -98,7 +98,7 @@ class PrimeApi:
             "deviceDrmOverride": "CENC",
             "deviceStreamingTechnologyOverride": "DASH",
             "deviceProtocolOverride": "Https",
-            "deviceBitrateAdaptationsOverride": "CVBR,CCBR",
+            "deviceBitrateAdaptationsOverride": "CVBR,CBR",
             "audioTrackId": "all",
             "languageFeature": "MLFv2",
             "videoMaterialType": "Feature",
@@ -119,7 +119,9 @@ class PrimeApi:
             code = str(error.get("errorCode") or error.get("type") or "") if isinstance(error, dict) else ""
             if "NoRights" in code or "NotEntitled" in code:
                 raise EntitlementError(f"{_P}: not included in your subscription", code=code)
-            raise ServerError(f"{_P}: playback refused ({code or 'unknown'})", code=code or None)
+            reason = str(error.get("message") or "")[:200] if isinstance(error, dict) else ""
+            raise ServerError(f"{_P}: playback refused ({code or 'unknown'}) {reason}".rstrip(),
+                              code=code or None)
         playback = data.get("playbackUrls") or {}
         url_sets = playback.get("urlSets") or {}
         default = playback.get("defaultUrlSetId")

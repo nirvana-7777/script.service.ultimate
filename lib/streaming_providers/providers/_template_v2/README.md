@@ -1108,6 +1108,8 @@ credentials that playback does not need are never stored.
 
 Do not carry over `verify=False`, file-permission code or full catalogue crawls
 (browse lazily instead). Note unconfirmed field names in the provider README.
+Pin each ported query string parameter by parameter in a test: Prime's
+`CVBR%2CCBR` was misread as `CVBR,CCBR` and every playback was refused.
 
 ---
 

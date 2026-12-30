@@ -1,3 +1,5 @@
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 
 from streaming_providers.base.errors import AuthError, BadRequestError
@@ -203,3 +205,20 @@ def test_code_sign_in_polls(env):
     assert provider.complete_link() == "logged_in"
     with pytest.raises(BadRequestError):
         provider.complete_link()
+
+
+def test_playback_query_matches_source_script(env):
+    """Pin every parameter: one mistyped value is answered PRS.InvalidRequest."""
+    provider, _, _ = signed_in(env)
+    query = parse_qs(urlsplit(provider._api.resources_url("g1", "PlaybackUrls", False)).query)
+    assert {k: v[0] for k, v in query.items()} == {
+        "asin": "g1", "deviceTypeID": "A43PXU4ZN2AL1", "firmware": "1", "deviceID": "abc",
+        "marketplaceID": "A1PA6795UKMFR9", "format": "json", "version": "2",
+        "gascEnabled": "false", "resourceUsage": "ImmediateConsumption",
+        "consumptionType": "Streaming", "deviceDrmOverride": "CENC",
+        "deviceStreamingTechnologyOverride": "DASH", "deviceProtocolOverride": "Https",
+        "deviceBitrateAdaptationsOverride": "CVBR,CBR", "audioTrackId": "all",
+        "languageFeature": "MLFv2", "videoMaterialType": "Feature",
+        "desiredResources": "PlaybackUrls", "supportedDRMKeyScheme": "DUAL_KEY",
+        "deviceVideoCodecOverride": "H264,H265", "deviceVideoQualityOverride": "UHD",
+    }

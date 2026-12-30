@@ -13,8 +13,7 @@ Config page, or the API. Password, OTP and passkey are entered only on Amazon's
 own pages.
 
 * **Code** (`{"method": "code"}`): enter the shown code at amazon.de/code.
-  *Experimental:* Amazon's code pairing is proven for Audible registrations, not
-  for this Prime device profile. If it fails, use the link.
+  Works (confirmed 2026-12-30). If it fails, use the link.
 * **Link** (`{"method": "url"}`): open the URL, sign in, land on an empty
   `ap/maplanding` page, paste its full address back.
 
@@ -75,8 +74,7 @@ or purchase are dropped by a German keyword heuristic (can hide or keep wrongly)
 
 * Nothing here has been run against Amazon; the tests use fake responses built
   from the script's field names.
-* Both sign-in methods, above all the code method (the not-yet-confirmed answer
-  is taken to be HTTP 401).
+* The link sign-in (the code sign-in is confirmed).
 * Category label field (fallback: `Kategorie N`).
 * Error codes for "not included" (`NoRights` / `NotEntitled`).
 * License request (`widevine2Challenge={CHA-B64U}`, `req_headers` encoding) on a
