@@ -618,6 +618,83 @@ def setup_provider_routes(app, manager, service):
         manager.channel_ops.invalidate_channels(provider)
         return {"status": "logged_out"}
 
+    # -- token import ------------------------------------------------------
+    # For providers with import_tokens / logout (login happens elsewhere).
+    # Tokens are write-only: no route returns them.
+
+    def _token_import_provider(provider):
+        instance = manager.get_provider(provider)
+        if instance is None or not hasattr(instance, "import_tokens"):
+            return None
+        return instance
+
+    @app.route("/api/providers/<provider>/auth/tokens", method="POST")
+    @handle_provider_errors("Token import")
+    def import_provider_tokens(provider):
+        """
+        Example: POST /api/providers/prime/auth/tokens
+                 {"refresh_token": "...", "device_id": "..."}
+        """
+        instance = _token_import_provider(provider)
+        if instance is None:
+            response.status = 404
+            return {"error": f"'{provider}' has no token import or is disabled"}
+        # application/json only: a cross-site form post cannot send it
+        data = request.json
+        if not isinstance(data, dict):
+            response.status = 400
+            return {"error": "a JSON object is required"}
+        instance.import_tokens(data)
+        manager.channel_ops.invalidate_channels(provider)
+        return {"status": "logged_in"}
+
+    @app.route("/api/providers/<provider>/auth/link", method="POST")
+    @handle_provider_errors("Sign-in start")
+    def start_provider_link(provider):
+        """
+        Example: POST /api/providers/prime/auth/link {"method": "code"|"url"}
+        """
+        instance = _token_import_provider(provider)
+        if instance is None or not hasattr(instance, "start_link"):
+            response.status = 404
+            return {"error": f"'{provider}' has no sign-in link or is disabled"}
+        data = request.json
+        if not isinstance(data, dict):
+            response.status = 400
+            return {"error": "a JSON object is required"}
+        return instance.start_link(str(data.get("method") or "code"))
+
+    @app.route("/api/providers/<provider>/auth/link/complete", method="POST")
+    @handle_provider_errors("Sign-in")
+    def complete_provider_link(provider):
+        """
+        code: POST {} every `interval` seconds until status is logged_in.
+        url:  POST {"redirect_url": "https://www.amazon.de/ap/maplanding?..."}
+        """
+        instance = _token_import_provider(provider)
+        if instance is None or not hasattr(instance, "complete_link"):
+            response.status = 404
+            return {"error": f"'{provider}' has no sign-in link or is disabled"}
+        data = request.json
+        if not isinstance(data, dict):
+            response.status = 400
+            return {"error": "a JSON object is required"}
+        status = instance.complete_link(str(data.get("redirect_url") or "") or None)
+        if status == "logged_in":
+            manager.channel_ops.invalidate_channels(provider)
+        return {"status": status}
+
+    @app.route("/api/providers/<provider>/auth/tokens", method="DELETE")
+    @handle_provider_errors("Token removal")
+    def delete_provider_tokens(provider):
+        instance = _token_import_provider(provider)
+        if instance is None:
+            response.status = 404
+            return {"error": f"'{provider}' has no token import or is disabled"}
+        instance.logout()
+        manager.channel_ops.invalidate_channels(provider)
+        return {"status": "logged_out"}
+
     @app.route("/api/providers/<provider>/credentials", method="DELETE")
     def delete_provider_credentials(provider):
         """

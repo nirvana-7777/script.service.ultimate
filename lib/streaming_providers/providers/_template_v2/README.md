@@ -44,6 +44,11 @@ template is ever registered.
 > * **Running tests** (§15): from the repo root with `PYTHONPATH=lib`, pytest needed
 >   `-o consider_namespace_packages=true` (`providers/` has no `__init__.py`).
 
+>
+> **Revision note (Prime Video, built from a standalone script):** a provider
+> without linear channels (§6.0b), login by imported tokens (§9), events on a
+> v2 provider (§6.8) and opaque upstream paging tokens (§7) were not covered.
+
 ---
 
 ## Contents
@@ -454,6 +459,12 @@ class YourManager(ChannelManager):              # or Vod/Epg/Recordings/Favorite
   *"I don't handle this id"* is a **return value** (`None` / `[]`);
   *real failures* **raise** typed errors from `base.errors` (§8).
 
+### 6.0b Providers without linear channels
+
+A VOD/events-only provider builds **no** `ChannelManager`: `get_channels()`
+returns `[]` and the contract test passes. The `VodManager` then owns every
+playable id.
+
 ### 6.1 `ChannelManager` (every live provider)
 
 | Method | Kind | Contract |
@@ -673,6 +684,15 @@ the parser apart from the API parsers. Details: `zdf/README.md`.
 
 See §11 — folded into `ChannelManager`/`VodManager`, or a dedicated object.
 
+### 6.8 Events (no manager)
+
+`ManagedProvider` does not delegate events: define
+`get_events(start_time=, end_time=, **kw) -> List[Event]` on the provider, with
+the logic in a plain helper module. Event playback goes through the ordinary
+`get_manifest` / `get_drm` routing, so a **manager must claim event ids**.
+`/api/events` asks every enabled provider one after another: cache an event list
+that needs one details request per event.
+
 ---
 
 ## 7. Routing and content ids
@@ -713,6 +733,10 @@ playback (movetv: VOD is browse-only), that manager returns `False` from
 claims the numerics. State this in `ids.py` and in the brief, and add the test with
 sample ids of both kinds (§15). Browse-node ids (`category_<a>_<b>`) are not
 playable ids and must not match the live predicate.
+
+**Upstream paging/category tokens** that are not URL-safe can be the node id
+itself: base64url-encode them (no server state, survives a restart). Client paths
+may be `parent/child`, so read the **last segment** of a VOD `content_id`.
 
 Id grammar guidance:
 
@@ -1053,6 +1077,37 @@ def get_auth_details(self, context) -> Dict                  # hook used by the 
 `set_user_credentials` sequence (Allente): build credentials → assign → **`invalidate`
 (memory + persisted)** → reset state and playout cache → exactly **one** login →
 persist only on success.
+
+---
+
+### Login by imported tokens (`token_import`)
+
+For platforms whose sign-in happens outside the backend. Provider:
+`SUPPORTED_AUTH_TYPES = ["token_import"]`, `import_tokens(payload)`, `logout()`.
+Routes: `POST|DELETE /api/providers/<p>/auth/tokens` (generic); the config page
+has the form. Rules:
+
+* Verify the token with one upstream call **before** it replaces the stored one.
+* Persist only what playback needs; drop the rest of an imported file.
+* Tokens are write-only: no route, status dict or log returns them.
+* A rejected refresh token is permanent until the next import (no retry loop).
+* Override `_calculate_auth_state` / `_calculate_readiness`: the default looks
+  for root-level or scoped tokens with its own expiry rules.
+* The API has no authentication of its own: import only on a trusted LAN.
+
+### Sign-in on the vendor's pages (`start_link` / `complete_link`)
+
+Never collect passwords or script the vendor's login form when it offers a
+redirect or a device code. Routes (generic): `POST /auth/link {"method"}` and
+`POST /auth/link/complete`. Rules: pending state in memory with an expiry; the
+UI polls the backend, which makes at most one upstream poll per `interval` (no
+threads); reuse one persisted device id for every sign-in; registration
+credentials that playback does not need are never stored.
+
+### Porting a standalone script
+
+Do not carry over `verify=False`, file-permission code or full catalogue crawls
+(browse lazily instead). Note unconfirmed field names in the provider README.
 
 ---
 

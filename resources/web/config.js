@@ -310,6 +310,7 @@ async function renderCredentialsForms() {
             const usesDeviceRegistration = auth.uses_device_registration || false;
 
             const usesEmailCode = auth.preferred_auth_type === 'email_code';
+            const usesTokenImport = auth.preferred_auth_type === 'token_import';
 
             // Get current auth status (only for enabled providers)
             const status = (providerMetadata.enabled && providerMetadata.instance_ready)
@@ -339,7 +340,21 @@ async function renderCredentialsForms() {
             // Create form content based on auth type
             let formContent = '';
 
-            if (usesEmailCode) {
+            if (usesTokenImport) {
+                formContent = isEnabled ? `
+                <div class="form-group">
+                    <div id="link-${provider_name}"></div>
+                    <label for="redirect-${provider_name}"><i class="fas fa-link"></i> Address after signing in (link method)</label>
+                    <input type="text" id="redirect-${provider_name}" autocomplete="off" spellcheck="false"
+                        placeholder="https://www.amazon.de/ap/maplanding?...">
+                </div>
+                <div class="form-group">
+                    <label for="tokens-${provider_name}"><i class="fas fa-key"></i> Token JSON</label>
+                    <textarea id="tokens-${provider_name}" rows="4" autocomplete="off" spellcheck="false"
+                        placeholder='{"refresh_token": "...", "device_id": "..."}'></textarea>
+                </div>
+                ` : '';
+            } else if (usesEmailCode) {
                 formContent = isEnabled ? `
                 <div class="form-group">
                     <label for="email-${provider_name}"><i class="fas fa-envelope"></i> Email</label>
@@ -429,7 +444,27 @@ async function renderCredentialsForms() {
 
             // Create buttons based on auth type and enabled state
             let buttonsHTML = '';
-            if (isEnabled && usesEmailCode) {
+            if (isEnabled && usesTokenImport) {
+                buttonsHTML = `
+                <div class="btn-group">
+                    <button onclick="startLink('${provider_name}', 'code')" class="btn btn-primary">
+                        <i class="fas fa-hashtag"></i> Sign in with code
+                    </button>
+                    <button onclick="startLink('${provider_name}', 'url')" class="btn btn-primary">
+                        <i class="fas fa-external-link-alt"></i> Sign in with link
+                    </button>
+                    <button onclick="completeLink('${provider_name}')" class="btn btn-success">
+                        <i class="fas fa-check"></i> Finish link sign-in
+                    </button>
+                    <button onclick="tokenImport('${provider_name}', 'import')" class="btn btn-primary">
+                        <i class="fas fa-file-import"></i> Import tokens
+                    </button>
+                    <button onclick="tokenImport('${provider_name}', 'logout')" class="btn btn-danger">
+                        <i class="fas fa-sign-out-alt"></i> Log out
+                    </button>
+                </div>
+                `;
+            } else if (isEnabled && usesEmailCode) {
                 buttonsHTML = `
                 <div class="btn-group">
                     <button onclick="codeLogin('${provider_name}', 'send')" class="btn btn-primary">
@@ -580,6 +615,107 @@ function getStatusText(status) {
 }
 
 // API Functions
+// Sign-in by device code or by pasted redirect URL
+const linkTimers = {};
+
+async function postJson(path, body) {
+    const response = await fetch(`${API_BASE}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Request failed');
+    return result;
+}
+
+async function startLink(providerName, method) {
+    clearTimeout(linkTimers[providerName]);
+    try {
+        const link = await postJson(`/api/providers/${providerName}/auth/link`, { method });
+        const box = document.getElementById(`link-${providerName}`);
+        box.textContent = method === 'code' ? `Enter code ${link.code} at ` : 'Sign in, then paste the address below: ';
+        const anchor = document.createElement('a');
+        anchor.href = link.url;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        anchor.textContent = method === 'code' ? link.url : 'open Amazon';
+        box.appendChild(anchor);
+        if (method === 'code') pollLink(providerName, link.interval, Date.now() + link.expires_in * 1000);
+    } catch (error) {
+        showAlert('error', error.message);
+    }
+}
+
+function pollLink(providerName, interval, deadline) {
+    linkTimers[providerName] = setTimeout(async () => {
+        if (Date.now() > deadline) {
+            showAlert('error', 'The code expired');
+            return;
+        }
+        try {
+            const result = await postJson(`/api/providers/${providerName}/auth/link/complete`, {});
+            if (result.status !== 'logged_in') {
+                pollLink(providerName, interval, deadline);
+                return;
+            }
+            await linkDone();
+        } catch (error) {
+            showAlert('error', error.message);
+        }
+    }, (interval + 1) * 1000);
+}
+
+async function completeLink(providerName) {
+    const redirect_url = document.getElementById(`redirect-${providerName}`)?.value.trim();
+    if (!redirect_url) {
+        showAlert('error', 'Paste the address of the page after signing in');
+        return;
+    }
+    try {
+        await postJson(`/api/providers/${providerName}/auth/link/complete`, { redirect_url });
+        await linkDone();
+    } catch (error) {
+        showAlert('error', error.message);
+    }
+}
+
+async function linkDone() {
+    showAlert('success', 'Logged in');
+    await loadAuthStatus();
+    await renderCredentialsForms();
+}
+
+// Login by imported tokens: action is 'import' or 'logout'
+async function tokenImport(providerName, action) {
+    const options = { method: action === 'logout' ? 'DELETE' : 'POST' };
+    if (action === 'import') {
+        const raw = document.getElementById(`tokens-${providerName}`)?.value.trim();
+        try {
+            JSON.parse(raw);
+        } catch (error) {
+            showAlert('error', 'Paste the token file as valid JSON');
+            return;
+        }
+        options.headers = { 'Content-Type': 'application/json' };
+        options.body = raw;
+    }
+
+    try {
+        const response = await fetch(`${API_BASE}/api/providers/${providerName}/auth/tokens`, options);
+        const result = await response.json();
+        if (!response.ok) {
+            showAlert('error', result.error || 'Request failed');
+            return;
+        }
+        showAlert('success', action === 'import' ? 'Logged in' : 'Logged out');
+        await loadAuthStatus();
+        await renderCredentialsForms();
+    } catch (error) {
+        showAlert('error', `Network error: ${error.message}`);
+    }
+}
+
 // Login by emailed code: step is 'send', 'verify' or 'logout'
 async function codeLogin(providerName, step) {
     const email = document.getElementById(`email-${providerName}`)?.value.trim();

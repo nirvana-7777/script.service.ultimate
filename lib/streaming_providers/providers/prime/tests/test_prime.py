@@ -1,0 +1,205 @@
+import pytest
+
+from streaming_providers.base.errors import AuthError, BadRequestError
+from streaming_providers.base.testing.provider_contract import check_provider
+from streaming_providers.providers.prime import PrimeProvider
+
+
+class Resp:
+    def __init__(self, body):
+        self._body = body
+
+    def json(self):
+        return self._body
+
+    @property
+    def text(self):
+        return self._body
+
+
+class HttpError(Exception):
+    def __init__(self, status):
+        super().__init__(f"HTTP {status}")
+        self.response = type("R", (), {"status_code": status, "headers": {}})()
+
+
+class FakeHttp:
+    def __init__(self):
+        self.calls, self.routes = [], {}
+
+    def _do(self, method, url, **kw):
+        self.calls.append((method, url, kw))
+        for fragment, answer in self.routes.items():
+            if fragment in url:
+                if isinstance(answer, list):
+                    answer = answer.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return Resp(answer)
+        raise AssertionError(f"unexpected {url}")
+
+    def get(self, url, **kw):
+        return self._do("get", url, **kw)
+
+    def post(self, url, **kw):
+        return self._do("post", url, **kw)
+
+
+class Store:
+    def __init__(self):
+        self.data = {}
+
+    def load(self):
+        return dict(self.data)
+
+    def save(self, data):
+        self.data = dict(data)
+
+
+TOKEN = {"/auth/token": {"access_token": "AT", "expires_in": 3600}}
+MANIFEST = {"playbackUrls": {"defaultUrlSetId": "a", "urlSets": {
+    "a": {"urls": {"manifest": {"url": "https://cdn/x.mpd"}}}}}}
+
+
+@pytest.fixture
+def env(monkeypatch):
+    http, store = FakeHttp(), Store()
+    monkeypatch.setattr(PrimeProvider, "_setup_http_manager", lambda self, **kw: http)
+    provider = PrimeProvider(token_store=store)
+    http.routes.update(TOKEN)
+    return provider, http, store
+
+
+def signed_in(env):
+    provider, http, store = env
+    provider.import_tokens({"refresh": "RT", "deviceid": "ABC", "adp_token": "secret"})
+    return provider, http, store
+
+
+def test_contract():
+    errors, _ = check_provider(PrimeProvider, "prime")
+    assert errors == []
+
+
+def test_no_network_in_init(env):
+    assert env[1].calls == []
+
+
+def test_import_keeps_only_what_is_needed(env):
+    _, _, store = signed_in(env)
+    assert store.data["refresh_token"] == "RT" and store.data["device_id"] == "abc"
+    assert "adp_token" not in store.data
+
+
+def test_rejected_import_keeps_old_session(env):
+    provider, http, store = signed_in(env)
+    http.routes["/auth/token"] = HttpError(400)
+    with pytest.raises(AuthError):
+        provider.import_tokens({"refresh_token": "bad", "device_id": "x"})
+    assert store.data["refresh_token"] == "RT"
+    with pytest.raises(BadRequestError):
+        provider.import_tokens({"refresh_token": "only"})
+
+
+def test_rejected_refresh_is_not_retried(env):
+    provider, http, _ = signed_in(env)
+    provider.auth.invalidate()
+    http.routes["/auth/token"] = HttpError(400)
+    before = len(http.calls)
+    for _ in range(3):
+        with pytest.raises(AuthError):
+            provider.auth.get_access_token()
+    assert len(http.calls) == before + 1
+
+
+def test_manifest_headers_drm(env):
+    provider, http, _ = signed_in(env)
+    http.routes["GetPlaybackResources"] = MANIFEST
+    assert provider.get_manifest(content_id="amzn1.dv.gti.1", drm_variant="auto") == "https://cdn/x.mpd"
+    assert "Authorization" not in provider.get_manifest_headers("amzn1.dv.gti.1")
+    drm = provider.get_drm(content_id="amzn1.dv.gti.1", drm_variant="software")
+    assert "deviceVideoQualityOverride=SD" in drm[0].license.server_url
+
+
+def test_401_refreshes_once(env):
+    provider, http, _ = signed_in(env)
+    http.routes["GetPlaybackResources"] = [HttpError(401), MANIFEST]
+    assert provider.get_manifest(content_id="g1") == "https://cdn/x.mpd"
+
+
+def test_browse_paging_and_filter(env):
+    provider, http, _ = signed_in(env)
+    http.routes["landing"] = {"resource": {
+        "collections": [{"collectionItemList": [
+            {"model": {"contentType": "MOVIE", "titleId": "m1", "title": "A", "showPrimeEmblem": True}},
+            {"model": {"contentType": "MOVIE", "titleId": "m2", "title": "B"}},
+            {"model": "broken"},
+        ]}],
+        "paginationModel": {"pageContext": {"parameters": {"serviceToken": "t/+="}}},
+    }}
+    page = provider.get_vod_category(content_id="movies")
+    assert [e["id"] if isinstance(e, dict) else e.content_id for e in page["entries"]] == ["m1"]
+    again = provider.get_vod_category(content_id="movies", cursor=page["next_cursor"])
+    assert again["next_cursor"] is None
+
+
+def test_events(env):
+    provider, http, _ = signed_in(env)
+    http.routes["landing"] = {"resource": {"collections": [{"collectionItemList": [
+        {"model": {"contentType": "LIVE_EVENT", "titleId": "e1", "title": "Match"}}]}]}}
+    http.routes["detail"] = {"resource": {"header": {"metadata": {
+        "liveEventMetadata": {"startTime": 1800000000000, "endTime": 1800003600000}}}}}
+    events = provider.get_events()
+    assert events[0].content_id == "e1" and events[0].start_time.year == 2027
+
+
+def test_logout_clears(env):
+    provider, _, store = signed_in(env)
+    provider.logout()
+    assert store.data == {}
+    with pytest.raises(AuthError):
+        provider.get_manifest(content_id="g1")
+
+
+def _register_routes(http):
+    from Crypto.PublicKey import RSA
+    key = RSA.generate(2048).export_key("PEM", pkcs=8).decode()
+    http.routes["/auth/register"] = {"response": {"success": {"tokens": {
+        "mac_dms": {"adp_token": "A", "device_private_key": key}}}}}
+    http.routes["FirsProxy"] = (
+        f"<response><adp_token>B</adp_token><device_private_key>{key}</device_private_key></response>")
+    http.routes["/auth/token"] = {"access_token": "AT", "refresh_token": "RT", "expires_in": 3600}
+
+
+def test_url_sign_in_and_stable_device(env):
+    provider, http, store = env
+    _register_routes(http)
+    link = provider.start_link("url")
+    assert link["url"].startswith("https://www.amazon.de/ap/signin?")
+    pasted = "https://www.amazon.de/ap/maplanding?openid.mode=id_res&openid.oa2.authorization_code=" + "x" * 24
+    assert provider.complete_link(pasted) == "logged_in"
+    assert set(store.data) == {"link_device_id", "device_id", "refresh_token",
+                               "access_token", "expires_at"}
+    device = store.data["device_id"]
+    provider.logout()
+    assert store.data == {"link_device_id": device}
+    provider.start_link("url")
+    assert store.data["link_device_id"] == device
+
+
+def test_code_sign_in_polls(env):
+    provider, http, _ = env
+    _register_routes(http)
+    success = http.routes["/auth/register"]
+    pending = HttpError(401)
+    http.routes["/auth/register"] = [pending, success]
+    http.routes["codepair"] = {"public_code": "ABCDE", "private_code": "p",
+                               "expires_in": 600, "polling_interval_in_seconds": "5"}
+    assert provider.start_link("code")["code"] == "ABCDE"
+    assert provider.complete_link() == "pending"
+    calls = len(http.calls)
+    assert provider.complete_link() == "pending" and len(http.calls) == calls   # throttled
+    provider._pending_link["polled_at"] = 0
+    assert provider.complete_link() == "logged_in"
+    with pytest.raises(BadRequestError):
+        provider.complete_link()
