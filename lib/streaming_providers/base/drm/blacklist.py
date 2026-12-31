@@ -2,21 +2,35 @@
 """
 Providers that must not use system-specific DRM plugins (Widevine, PlayReady,
 ...). GENERIC plugins stay available to them.
+
+Two files are combined: the one shipped in resources/config and an optional
+blacklist_drm.json in the config dir (/config in Docker). The user file can
+only add providers, never remove shipped ones.
 """
 
 import json
 from pathlib import Path
 from typing import FrozenSet, Optional
 
+from ..utils.environment import get_vfs_instance
 from ..utils.logger import logger
 
 BLACKLIST_PATH = Path(__file__).resolve().parents[4] / "resources" / "config" / "blacklist_drm.json"
 
 
 class DRMBlacklist:
-    def __init__(self, path: Path = BLACKLIST_PATH):
-        # None means "file unusable": every provider is treated as listed.
+    def __init__(self, path: Path = BLACKLIST_PATH, config_dir: Optional[str] = None):
+        # None means "a file is unusable": every provider is treated as listed.
         self._names: Optional[FrozenSet[str]] = self._load(path)
+
+        user_path = Path(get_vfs_instance(config_dir=config_dir).join_path("blacklist_drm.json"))
+        if user_path.exists():
+            extra = self._load(user_path)
+            if extra is None or self._names is None:
+                self._names = None
+            else:
+                self._names |= extra
+                logger.info(f"DRMBlacklist: added {sorted(extra)} from '{user_path}'")
 
     @staticmethod
     def _load(path: Path) -> Optional[FrozenSet[str]]:
