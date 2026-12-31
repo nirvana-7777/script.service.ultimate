@@ -19,8 +19,6 @@ class PrimeDefaults:
     PATH_TOKEN = "/auth/token"
     PATH_REGISTER = "/auth/register"
     PATH_CODEPAIR = "/auth/create/codepair"
-    SIGNIN_URL = "https://www.amazon.de/ap/signin"
-    RETURN_URL = "https://www.amazon.de/ap/maplanding"
     CODE_URL = "https://www.amazon.de/code"
     FIRS_URL = "https://firs-ta-g7g.amazon.com"
     PATH_FIRS = "/FirsProxy/registerAssociatedDevice"

@@ -12,18 +12,16 @@ could be restricted. Use it at your own risk.
 Config page, or the API. Password, OTP and passkey are entered only on Amazon's
 own pages.
 
-* **Code** (`{"method": "code"}`): enter the shown code at amazon.de/code.
-  Works (confirmed 2026-12-30). If it fails, use the link.
-* **Link** (`{"method": "url"}`): open the URL, sign in, land on an empty
-  `ap/maplanding` page, paste its full address back.
+Enter the shown code at amazon.de/code (confirmed 2026-12-30). If it fails,
+use token import.
 
 ```bash
 B=http://<backend>:<port>/api/providers/prime/auth
-curl -X POST $B/link -H 'Content-Type: application/json' -d '{"method":"url"}'
-curl -X POST $B/link/complete -H 'Content-Type: application/json' \
-     -d '{"redirect_url":"https://www.amazon.de/ap/maplanding?..."}'
+curl -X POST $B/link -H 'Content-Type: application/json' -d '{}'
+curl -X POST $B/link/complete -H 'Content-Type: application/json' -d '{}'
 ```
 
+Repeat the second call every `interval` seconds until the status is `logged_in`.
 A pending sign-in lives 10 minutes in memory. Signing in again reuses the same
 device id. If registration fails half-way, remove the stray device in your
 Amazon account.
@@ -74,7 +72,6 @@ or purchase are dropped by a German keyword heuristic (can hide or keep wrongly)
 
 * Nothing here has been run against Amazon; the tests use fake responses built
   from the script's field names.
-* The link sign-in (the code sign-in is confirmed).
 * Category label field (fallback: `Kategorie N`).
 * Error codes for "not included" (`NoRights` / `NotEntitled`).
 * License request (`widevine2Challenge={CHA-B64U}`, `req_headers` encoding) on a

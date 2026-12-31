@@ -2,9 +2,7 @@
 """
 Sign-in and device registration (ported from the standalone script).
 
-Two ways to prove the sign-in, one registration:
-  * code: the user types a short code at amazon.de/code (experimental here)
-  * url:  the user signs in on amazon.de and pastes the maplanding URL
+The user types a short code at amazon.de/code, then the device is registered.
 
 Passwords, OTPs and passkeys only ever go to Amazon's own pages. The ADP token
 and private key live for the duration of the registration and are not stored.
@@ -13,13 +11,10 @@ and private key live for the duration of the registration and are not stored.
 import base64
 import hashlib
 import json
-import os
-import re
 import time
 import uuid
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, Optional
-from urllib.parse import parse_qs, urlencode, urlparse
 
 try:  # Kodi ships pycryptodome as Cryptodome
     from Cryptodome.Hash import SHA256
@@ -34,24 +29,10 @@ from ...base.errors import AuthError, BadRequestError, ServerError, error_from_e
 from .constants import PrimeConfig, PrimeDefaults
 
 _P = PrimeDefaults.PROVIDER_LABEL
-_RAW_CODE = re.compile(r"[A-Za-z0-9._~-]{20,}")
 
 
 def new_device_id() -> str:
     return uuid.uuid4().hex
-
-
-def extract_auth_code(pasted: Any) -> str:
-    value = str(pasted or "").strip()
-    if "openid.oa2.authorization_code" in value:
-        parsed = urlparse(value)
-        for source in (parsed.query, parsed.fragment):
-            codes = parse_qs(source).get("openid.oa2.authorization_code")
-            if codes and codes[0].strip():
-                return codes[0].strip()
-    elif _RAW_CODE.fullmatch(value):
-        return value
-    raise BadRequestError(f"{_P}: paste the complete address of the page after signing in")
 
 
 def adp_headers(method: str, path: str, body: str, adp_token: str, private_key: str) -> Dict[str, str]:
@@ -117,40 +98,7 @@ class PrimeRegistration:
                                 status=status) from exc
             raise error_from_exception(exc) from exc
 
-    # -- step 0: ways to sign in --------------------------------------------
-    def start_url(self, device_id: str) -> Dict[str, Any]:
-        client_id = f"{device_id}#{PrimeDefaults.PARENT_DEVICE_TYPE}".encode().hex()
-        verifier = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-        openid = "http://specs.openid.net/auth/2.0"
-        query = {
-            "accountStatusPolicy": "P1",
-            "countryCode": "DE",
-            "disableLoginPrepopulate": 0,
-            "language": PrimeDefaults.LOCALE,
-            "openid.assoc_handle": "amzn_piv_android_v2_de",
-            "openid.claimed_id": openid + "/identifier_select",
-            "openid.identity": openid + "/identifier_select",
-            "openid.mode": "checkid_setup",
-            "openid.ns": openid,
-            "openid.ns.oa2": "http://www.amazon.com/ap/ext/oauth/2",
-            "openid.ns.pape": "http://specs.openid.net/extensions/pape/1.0",
-            "openid.oa2.client_id": "device:" + client_id,
-            "openid.oa2.code_challenge": challenge,
-            "openid.oa2.code_challenge_method": "S256",
-            "openid.oa2.response_type": "code",
-            "openid.oa2.scope": "device_auth_access",
-            "openid.pape.max_auth_age": 0,
-            "openid.return_to": PrimeDefaults.RETURN_URL,
-            "pageId": "amzn_dv_ios_blue",
-        }
-        return {
-            "method": "url", "device_id": device_id, "client_id": client_id,
-            "verifier": verifier, "url": f"{PrimeDefaults.SIGNIN_URL}?{urlencode(query)}",
-            "expires_at": time.time() + PrimeDefaults.LINK_TTL,
-        }
-
+    # -- step 0: get a sign-in code ------------------------------------------
     def start_code(self, device_id: str) -> Dict[str, Any]:
         body = json.dumps({
             "code_data": {
@@ -168,21 +116,12 @@ class PrimeRegistration:
         except (KeyError, TypeError, ValueError) as exc:
             raise ServerError(f"{_P}: unexpected code response") from exc
         return {
-            "method": "code", "device_id": device_id, "public_code": public,
+            "device_id": device_id, "public_code": public,
             "private_code": private, "url": PrimeDefaults.CODE_URL,
             "interval": max(interval, PrimeDefaults.MIN_POLL_SECONDS), "expires_at": expires,
         }
 
     # -- step 1: parent registration ----------------------------------------
-    def register_url(self, pending: Dict[str, Any], pasted: str) -> Dict[str, Any]:
-        return self._finish(pending["device_id"], self._register(pending["device_id"], {
-            "client_id": pending["client_id"],
-            "authorization_code": extract_auth_code(pasted),
-            "code_verifier": pending["verifier"],
-            "code_algorithm": "SHA-256",
-            "client_domain": "DeviceLegacy",
-        }))
-
     def poll_code(self, pending: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """One poll. None = the user has not entered the code yet."""
         try:

@@ -344,9 +344,6 @@ async function renderCredentialsForms() {
                 formContent = isEnabled ? `
                 <div class="form-group">
                     <div id="link-${provider_name}"></div>
-                    <label for="redirect-${provider_name}"><i class="fas fa-link"></i> Address after signing in (link method)</label>
-                    <input type="text" id="redirect-${provider_name}" autocomplete="off" spellcheck="false"
-                        placeholder="https://www.amazon.de/ap/maplanding?...">
                 </div>
                 <div class="form-group">
                     <label for="tokens-${provider_name}"><i class="fas fa-key"></i> Token JSON</label>
@@ -447,14 +444,8 @@ async function renderCredentialsForms() {
             if (isEnabled && usesTokenImport) {
                 buttonsHTML = `
                 <div class="btn-group">
-                    <button onclick="startLink('${provider_name}', 'code')" class="btn btn-primary">
+                    <button onclick="startLink('${provider_name}')" class="btn btn-primary">
                         <i class="fas fa-hashtag"></i> Sign in with code
-                    </button>
-                    <button onclick="startLink('${provider_name}', 'url')" class="btn btn-primary">
-                        <i class="fas fa-external-link-alt"></i> Sign in with link
-                    </button>
-                    <button onclick="completeLink('${provider_name}')" class="btn btn-success">
-                        <i class="fas fa-check"></i> Finish link sign-in
                     </button>
                     <button onclick="tokenImport('${provider_name}', 'import')" class="btn btn-primary">
                         <i class="fas fa-file-import"></i> Import tokens
@@ -615,7 +606,7 @@ function getStatusText(status) {
 }
 
 // API Functions
-// Sign-in by device code or by pasted redirect URL
+// Sign-in by device code
 const linkTimers = {};
 
 async function postJson(path, body) {
@@ -629,19 +620,19 @@ async function postJson(path, body) {
     return result;
 }
 
-async function startLink(providerName, method) {
+async function startLink(providerName) {
     clearTimeout(linkTimers[providerName]);
     try {
-        const link = await postJson(`/api/providers/${providerName}/auth/link`, { method });
+        const link = await postJson(`/api/providers/${providerName}/auth/link`, {});
         const box = document.getElementById(`link-${providerName}`);
-        box.textContent = method === 'code' ? `Enter code ${link.code} at ` : 'Sign in, then paste the address below: ';
+        box.textContent = `Enter code ${link.code} at `;
         const anchor = document.createElement('a');
         anchor.href = link.url;
         anchor.target = '_blank';
         anchor.rel = 'noopener noreferrer';
-        anchor.textContent = method === 'code' ? link.url : 'open Amazon';
+        anchor.textContent = link.url;
         box.appendChild(anchor);
-        if (method === 'code') pollLink(providerName, link.interval, Date.now() + link.expires_in * 1000);
+        pollLink(providerName, link.interval, Date.now() + link.expires_in * 1000);
     } catch (error) {
         showAlert('error', error.message);
     }
@@ -664,20 +655,6 @@ function pollLink(providerName, interval, deadline) {
             showAlert('error', error.message);
         }
     }, (interval + 1) * 1000);
-}
-
-async function completeLink(providerName) {
-    const redirect_url = document.getElementById(`redirect-${providerName}`)?.value.trim();
-    if (!redirect_url) {
-        showAlert('error', 'Paste the address of the page after signing in');
-        return;
-    }
-    try {
-        await postJson(`/api/providers/${providerName}/auth/link/complete`, { redirect_url });
-        await linkDone();
-    } catch (error) {
-        showAlert('error', error.message);
-    }
 }
 
 async function linkDone() {

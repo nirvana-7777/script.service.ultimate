@@ -173,24 +173,14 @@ def _register_routes(http):
     http.routes["/auth/token"] = {"access_token": "AT", "refresh_token": "RT", "expires_in": 3600}
 
 
-def test_url_sign_in_and_stable_device(env):
-    provider, http, store = env
-    _register_routes(http)
-    link = provider.start_link("url")
-    assert link["url"].startswith("https://www.amazon.de/ap/signin?")
-    pasted = "https://www.amazon.de/ap/maplanding?openid.mode=id_res&openid.oa2.authorization_code=" + "x" * 24
-    assert provider.complete_link(pasted) == "logged_in"
-    assert set(store.data) == {"link_device_id", "device_id", "refresh_token",
-                               "access_token", "expires_at"}
-    device = store.data["device_id"]
-    provider.logout()
-    assert store.data == {"link_device_id": device}
-    provider.start_link("url")
-    assert store.data["link_device_id"] == device
+def test_url_sign_in_is_gone(env):
+    with pytest.raises(BadRequestError):
+        env[0].start_link("url")
+    assert env[1].calls == []
 
 
 def test_code_sign_in_polls(env):
-    provider, http, _ = env
+    provider, http, store = env
     _register_routes(http)
     success = http.routes["/auth/register"]
     pending = HttpError(401)
@@ -205,6 +195,11 @@ def test_code_sign_in_polls(env):
     assert provider.complete_link() == "logged_in"
     with pytest.raises(BadRequestError):
         provider.complete_link()
+    assert set(store.data) == {"link_device_id", "device_id", "refresh_token",
+                               "access_token", "expires_at"}
+    device = store.data["device_id"]
+    provider.logout()
+    assert store.data == {"link_device_id": device}
 
 
 def test_playback_query_matches_source_script(env):

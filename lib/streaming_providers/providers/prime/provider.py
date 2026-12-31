@@ -2,7 +2,7 @@
 """
 Amazon Prime Video (DE marketplace): movies, series, live events.
 
-Sign-in by device code or pasted URL, or token import. Widevine only. A ProxyConfig
+Sign-in by device code, or token import. Widevine only. A ProxyConfig
 does NOT apply to the license / manifest / segment requests of the player.
 Limitations: see README.md.
 """
@@ -82,42 +82,34 @@ class PrimeProvider(ManagedProvider):
 
     # -- sign-in (routes/providers.py) --------------------------------------
     def start_link(self, method: str = "code") -> Dict[str, Any]:
-        if method not in ("code", "url"):
-            raise BadRequestError("prime: method must be 'code' or 'url'")
+        if method != "code":
+            raise BadRequestError("prime: method must be 'code'")
         with self._link_lock:
             device = self.auth.link_device_id()
-            start = (self._registration.start_code if method == "code"
-                     else self._registration.start_url)
-            self._pending_link = pending = start(device)
-        result = {"method": method, "url": pending["url"],
-                  "expires_in": int(pending["expires_at"] - time.time())}
-        if method == "code":
-            result.update(code=pending["public_code"], interval=pending["interval"])
-        return result
+            self._pending_link = pending = self._registration.start_code(device)
+        return {"method": method, "url": pending["url"],
+                "code": pending["public_code"], "interval": pending["interval"],
+                "expires_in": int(pending["expires_at"] - time.time())}
 
     def complete_link(self, redirect_url: Optional[str] = None) -> str:
-        """"pending" (code not entered yet) or "logged_in"."""
+        """"pending" (code not entered yet) or "logged_in".
+        redirect_url belongs to the generic route contract; prime ignores it."""
         with self._link_lock:
             pending = self._pending_link
             if not pending or time.time() > pending["expires_at"]:
                 self._pending_link = None
                 raise BadRequestError("prime: no sign-in in progress (or it expired)")
-            if pending["method"] == "code":
-                now = time.time()
-                if now - pending.get("polled_at", 0) < pending["interval"]:
-                    return "pending"
-                pending["polled_at"] = now
-                try:
-                    tokens = self._registration.poll_code(pending)
-                except AuthError:
-                    self._pending_link = None       # code refused: start again
-                    raise
-                if tokens is None:
-                    return "pending"
-            else:
-                if not redirect_url:
-                    raise BadRequestError("prime: redirect_url is required")
-                tokens = self._registration.register_url(pending, redirect_url)
+            now = time.time()
+            if now - pending.get("polled_at", 0) < pending["interval"]:
+                return "pending"
+            pending["polled_at"] = now
+            try:
+                tokens = self._registration.poll_code(pending)
+            except AuthError:
+                self._pending_link = None       # code refused: start again
+                raise
+            if tokens is None:
+                return "pending"
             self._pending_link = None
             self.auth.adopt(tokens)
         self._clear_caches()

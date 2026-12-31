@@ -652,7 +652,7 @@ def setup_provider_routes(app, manager, service):
     @handle_provider_errors("Sign-in start")
     def start_provider_link(provider):
         """
-        Example: POST /api/providers/prime/auth/link {"method": "code"|"url"}
+        Example: POST /api/providers/prime/auth/link {"method": "code"}
         """
         instance = _token_import_provider(provider)
         if instance is None or not hasattr(instance, "start_link"):
@@ -669,7 +669,7 @@ def setup_provider_routes(app, manager, service):
     def complete_provider_link(provider):
         """
         code: POST {} every `interval` seconds until status is logged_in.
-        url:  POST {"redirect_url": "https://www.amazon.de/ap/maplanding?..."}
+        url:  POST {"redirect_url": "..."} (providers with a redirect flow)
         """
         instance = _token_import_provider(provider)
         if instance is None or not hasattr(instance, "complete_link"):
