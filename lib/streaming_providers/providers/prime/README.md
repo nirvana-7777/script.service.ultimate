@@ -49,8 +49,10 @@ The API is unauthenticated: keep it on a trusted LAN, and delete copies of
 ## Playback
 
 * DASH + Widevine. The player's CDM talks to Amazon's license server directly.
-* Quality: asks for UHD (H264/H265). Devices without hardware-backed Widevine
-  (L1) may be refused; use `drm_variant=software` or config `max_quality: "sd"`.
+* Quality: from `resolution.json` in the config dir, e.g. `{"prime": "UHD"}`.
+  `SD` (default), `HD` (H264) or `UHD` (H264/H265). Read when the provider is
+  created, so restart after a change. Devices without hardware-backed Widevine
+  (L1) may be refused above SD; `drm_variant=software` always asks for SD.
 * The access token is embedded in the DRM config: a licence renewal after it
   expires (about 1 h) can fail. Starting the title again fixes it.
 * A proxy configured in the backend does not apply to the player's requests.

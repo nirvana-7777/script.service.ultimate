@@ -48,6 +48,7 @@ class HRTiProvider(ManagedProvider):
         country: str = "HR",
         config: Optional[Dict] = None,
         proxy_config: Optional[ProxyConfig] = None,
+        preferred_resolution: Optional[str] = None,
     ):
         super().__init__(country=country)
         if self.country.upper() not in HRTiDefaults.SUPPORTED_COUNTRIES:

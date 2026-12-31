@@ -60,6 +60,7 @@ class MagentaEUProvider(StreamingProvider):
         config_dir: Optional[str] = None,
         proxy_config: Optional[ProxyConfig] = None,
         proxy_url: Optional[str] = None,
+        preferred_resolution: Optional[str] = None,
     ):
 
         logger.info(f"=== MagentaProvider.__init__ START for country: {country} ===")

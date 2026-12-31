@@ -64,6 +64,7 @@ class ExampleProvider(ManagedProvider):
         country: str = "DE",
         config: Optional[Dict] = None,
         proxy_config: Optional[ProxyConfig] = None,
+        preferred_resolution: Optional[str] = None,
     ):
         # StreamingProvider.__init__ takes ONLY `country` (no **kwargs);
         # the registry constructs providers with country only.

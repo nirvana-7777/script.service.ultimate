@@ -66,6 +66,7 @@ class MoveTVProvider(ManagedProvider):
         config: Optional[Dict] = None,           # accepted for compatibility, unused (as in v1)
         proxy_config: Optional[ProxyConfig] = None,
         settings_manager=None,
+        preferred_resolution: Optional[str] = None,
     ):
         # The registry constructs providers with `country` only (pinned to "RS").
         super().__init__(country=country)

@@ -90,6 +90,7 @@ class ScriptsProvider(StreamingProvider):
             auto_refresh: bool = AUTO_REFRESH_ON_EXPIRE,
             encoding: str = DEFAULT_ENCODING,
             script_args: Optional[Dict[str, str]] = None,
+            preferred_resolution: Optional[str] = None,
     ):
         """
         Initialize Scripts provider

@@ -57,11 +57,11 @@ class PrimeDefaults:
 
 
 class PrimeConfig:
-    def __init__(self, config_dict: Optional[dict] = None):
+    def __init__(self, config_dict: Optional[dict] = None, resolution: str = "SD"):
         config = config_dict or {}
         self.timeout = config.get("timeout", PrimeDefaults.TIMEOUT)
-        # "uhd" (default, as the source script) or "sd" for players without L1.
-        self.max_quality = str(config.get("max_quality", "uhd")).lower()
+        # "SD", "HD" or "UHD", from resolution.json (base/settings/resolution.py).
+        self.resolution = resolution
         self.user_agent = PrimeDefaults.USER_AGENT
 
     def api_headers(self, access_token: Optional[str] = None) -> dict:

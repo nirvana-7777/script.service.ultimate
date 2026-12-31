@@ -66,6 +66,7 @@ class BHTelecomProvider(StreamingProvider):
             os: str = DEFAULT_OS,
             browser: str = DEFAULT_BROWSER,
             browser_version: str = DEFAULT_BROWSER_VERSION,
+            preferred_resolution: Optional[str] = None,
     ):
         if not self.validate_country(country):
             supported = ", ".join(self.SUPPORTED_COUNTRIES)

@@ -130,6 +130,7 @@ class Magenta2Provider(StreamingProvider):
         proxy_url: Optional[str] = None,
         username: Optional[str] = None,
         password: Optional[str] = None,
+        preferred_resolution: Optional[str] = None,
     ):
         super().__init__(country=country)
 

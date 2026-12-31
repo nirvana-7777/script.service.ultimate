@@ -79,6 +79,7 @@ class DiscoveryProvider(StreamingProvider):
             proxy_config: Optional[ProxyConfig] = None,
             proxy_url: Optional[str] = None,
             platform_os: Optional[PlatformOS] = None,
+            preferred_resolution: Optional[str] = None,
     ):
         """
         Initialize Discovery+ provider.

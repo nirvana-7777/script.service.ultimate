@@ -7,6 +7,7 @@ import threading
 from typing import Any, Dict, List, Optional
 
 from .provider import StreamingProvider
+from .settings.resolution import get_preferred_resolution
 from .utils.logger import logger
 
 _CAPABILITY_NAMES = (
@@ -109,7 +110,12 @@ class ProviderMetadata:
             if self.instance is None:
                 try:
                     logger.info(f"Creating instance for provider: {self.name}")
-                    self.instance = self.plugin_class(country=self.country)
+                    self.instance = self.plugin_class(
+                        country=self.country,
+                        preferred_resolution=get_preferred_resolution(
+                            self.name, self.plugin_name
+                        ),
+                    )
                     logger.debug(f"Successfully created instance for {self.name}")
                 except Exception:
                     # logger.exception keeps the traceback: a missing
@@ -222,7 +228,10 @@ class M3UGroupMetadata:
                     # Create instance with group filter - __init__ will handle proxy setup
                     self.instance = self.plugin_class(
                         country=self.country,
-                        group_filter=self.group
+                        group_filter=self.group,
+                        preferred_resolution=get_preferred_resolution(
+                            self.name, self.plugin_name
+                        ),
                     )
 
                     logger.debug(f"Successfully created instance for M3U group: {self.name}")

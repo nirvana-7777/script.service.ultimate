@@ -92,6 +92,7 @@ class YourProvider(ManagedProvider):
         proxy_config: Optional[ProxyConfig] = None,
         settings_manager=None,
         credentials=None,
+        preferred_resolution: Optional[str] = None,
         **kwargs,
     ):
         super().__init__(country)

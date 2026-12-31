@@ -57,6 +57,7 @@ class ZdfProvider(ManagedProvider):
         country: str = "DE",
         config: Optional[Dict] = None,
         proxy_config: Optional[ProxyConfig] = None,
+        preferred_resolution: Optional[str] = None,
     ):
         super().__init__(country=country)
         self.country = self.country.lower()

@@ -57,6 +57,7 @@ class EonProvider(ManagedProvider):
         proxy_config: Optional[ProxyConfig] = None,
         store: Optional[EonStore] = None,
         settings_manager=None,
+        preferred_resolution: Optional[str] = None,
     ):
         super().__init__(country=country)
         self.country = self.country.lower()

@@ -153,13 +153,16 @@ class PrimeVodManager(VodManager):
         return VodPage(entries=entries, total=len(entries))
 
     # -- playback --------------------------------------------------------
-    def _sd(self, kw: Dict[str, Any]) -> bool:
-        return self.config.max_quality == "sd" or kw.get("drm_variant") == "software"
+    def _resolution(self, kw: Dict[str, Any]) -> str:
+        # a software CDM gets SD, whatever is preferred
+        if kw.get("drm_variant") == "software":
+            return "SD"
+        return self.config.resolution
 
     def get_vod_manifest(self, content_id: str, **kw: Any) -> Optional[str]:
         if not self.handles_content_id(content_id):
             return None
-        key: Tuple[str, bool] = (content_id, self._sd(kw))
+        key: Tuple[str, str] = (content_id, self._resolution(kw))
         cached = self._manifest_cache.get(key)
         if cached and time.time() - cached[1] < PrimeDefaults.MANIFEST_CACHE_TTL:
             return cached[0]
@@ -174,5 +177,5 @@ class PrimeVodManager(VodManager):
         if not self.handles_content_id(content_id):
             return []
         token = self.auth.get_access_token()
-        license_url = self._api.resources_url(content_id, "Widevine2License", self._sd(kw))
+        license_url = self._api.resources_url(content_id, "Widevine2License", self._resolution(kw))
         return [build_widevine(self.config, token, license_url)]

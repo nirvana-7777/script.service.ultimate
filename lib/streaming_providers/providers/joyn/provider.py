@@ -75,6 +75,7 @@ class JoynProvider(ManagedProvider):
             proxy_config: Optional[ProxyConfig] = None,
             proxy_url: Optional[str] = None,
             config_dir: Optional[str] = None,
+            preferred_resolution: Optional[str] = None,
     ):
         super().__init__(country=country)
         self.country = self.country.lower()

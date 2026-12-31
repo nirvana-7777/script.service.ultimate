@@ -17,6 +17,7 @@ from ...base.managed_provider import ManagedProvider
 from ...base.models import Event
 from ...base.models.auth import AuthState
 from ...base.models.proxy_models import ProxyConfig
+from ...base.settings.resolution import normalize_resolution
 from .api import PrimeApi
 from .auth import PrimeAuth, SessionTokenStore
 from .constants import PrimeConfig, PrimeDefaults
@@ -41,12 +42,14 @@ class PrimeProvider(ManagedProvider):
         return PrimeDefaults.PROVIDER_NAME
 
     def __init__(self, country: str = "DE", config: Optional[Dict] = None,
-                 proxy_config: Optional[ProxyConfig] = None, token_store: Any = None):
+                 proxy_config: Optional[ProxyConfig] = None, token_store: Any = None,
+                 preferred_resolution: Optional[str] = None):
         super().__init__(country=country)
         self.country = self.country.lower()
         if self.country != "de":
             raise NotImplementedError(f"prime: unsupported country {country!r}")
-        self.provider_config = PrimeConfig(config)
+        self.provider_config = PrimeConfig(
+            config, resolution=normalize_resolution(preferred_resolution))
         self.http_manager = self._setup_http_manager(
             provider_name=PrimeDefaults.PROVIDER_NAME,
             proxy_config=proxy_config,

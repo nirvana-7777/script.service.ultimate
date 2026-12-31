@@ -84,6 +84,7 @@ class M3UProvider(StreamingProvider):
             cache_ttl: int = DEFAULT_CACHE_TTL,
             auto_refresh: bool = AUTO_REFRESH_ON_EXPIRE,
             encoding: str = DEFAULT_ENCODING,
+            preferred_resolution: Optional[str] = None,
     ):
         """
         Initialize M3U provider
