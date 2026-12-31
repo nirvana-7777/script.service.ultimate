@@ -6,6 +6,8 @@ import json
 import re
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from ...base.models.images import ImageSet
+
 PageRef = Tuple[str, str, str]          # pageType, pageId, serviceToken
 
 MOVIES_ID = "movies"
@@ -92,26 +94,42 @@ def categories(resource: Dict[str, Any]) -> List[Tuple[str, PageRef]]:
     return found
 
 
-def small_image(url: Any) -> str:
-    if not isinstance(url, str):
-        return ""
-    stripped = re.sub(r"\._[A-Z]{2}[0-9].*?_(?=\.jpg$)", "", url, flags=re.I)
-    if stripped.lower().endswith(".jpg"):
-        return stripped[:-4] + "._SX400_.jpg"
-    return url
+def sized(url: Any, width: int) -> Optional[str]:
+    """Replace Amazon's size modifiers ("._XX.._") with a plain width."""
+    if not isinstance(url, str) or not url.startswith("http"):
+        return None
+    base = re.sub(r"\._[^/]*_(?=\.(?:jpe?g|png)$)", "", url, flags=re.I)
+    head, dot, ext = base.rpartition(".")
+    if ext.lower() not in ("jpg", "jpeg", "png"):
+        return url
+    return f"{head}._SX{width}_{dot}{ext}"
 
 
-def image(data: Dict[str, Any]) -> str:
-    for key in ("coverImageUrl", "imageUrl"):
-        if data.get(key):
-            return small_image(data[key])
-    urls = data.get("titleImageUrls")
-    values = urls.values() if isinstance(urls, dict) else (urls or [])
-    for value in values:
-        url = value.get("url") if isinstance(value, dict) else value
-        if isinstance(url, str) and url.startswith("http"):
-            return small_image(url)
-    return ""
+def images(data: Dict[str, Any]) -> Optional[ImageSet]:
+    """
+    Artwork of a catalogue card ("titleImageUrls") or detail header (flat keys).
+    Not used: BOX_ART (ratio varies: 3:4 or 4:3), PROVIDER_LOGO, share images.
+    """
+    titled = data.get("titleImageUrls")
+    titled = titled if isinstance(titled, dict) else {}
+
+    def first(width: int, *values: Any) -> Optional[str]:
+        return next((u for u in (sized(v, width) for v in values) if u), None)
+
+    poster = first(600, titled.get("POSTER"), data.get("coverImageUrl"))
+    thumb = first(640, titled.get("COVER"), data.get("coverImageUrl16x9"),
+                  data.get("imageUrl"), titled.get("HERO"), data.get("heroImageUrl"))
+    fanart = first(1920, titled.get("HERO"), data.get("heroImageUrl"))
+    if fanart and thumb and fanart.rsplit("._SX", 1)[0] == thumb.rsplit("._SX", 1)[0]:
+        fanart = None
+
+    result = ImageSet(
+        thumb=thumb or poster,
+        fanart=fanart,
+        poster=poster,
+        clearlogo=first(800, titled.get("TITLE_LOGO"), data.get("titleImageUrl")),
+    )
+    return None if result.is_empty else result
 
 
 def description(data: Dict[str, Any]) -> Optional[str]:

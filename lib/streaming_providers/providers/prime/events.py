@@ -92,12 +92,13 @@ class PrimeEvents:
         try:
             meta = catalog.header(resource)
             live = meta.get("liveEventMetadata") or {}
+            art = catalog.images(meta) or catalog.images(model)
             return Event(
                 name=meta.get("title") or model.get("title") or title,
                 content_id=title,
                 provider=PrimeDefaults.PROVIDER_NAME,
                 description=catalog.description(meta) or catalog.description(model),
-                logo_url=catalog.image(meta) or catalog.image(model),
+                logo_url=(art.thumb if art else None),
                 start_time=_timestamp(live.get("startTime")),
                 end_time=_timestamp(live.get("endTime")),
             )

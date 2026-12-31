@@ -4,7 +4,7 @@ import pytest
 
 from streaming_providers.base.errors import AuthError, BadRequestError
 from streaming_providers.base.testing.provider_contract import check_provider
-from streaming_providers.providers.prime import PrimeProvider
+from streaming_providers.providers.prime import PrimeProvider, catalog
 
 
 class Resp:
@@ -217,3 +217,21 @@ def test_playback_query_matches_source_script(env):
         "desiredResources": "PlaybackUrls", "supportedDRMKeyScheme": "DUAL_KEY",
         "deviceVideoCodecOverride": "H264,H265", "deviceVideoQualityOverride": "UHD",
     }
+
+
+def test_images_fill_roles():
+    base = "https://m.media-amazon.com/images/S/x/"
+    card = catalog.images({"titleImageUrls": {
+        "COVER": base + "c.jpg", "HERO": base + "h.jpg", "POSTER": base + "p.jpg",
+        "BOX_ART": base + "b.jpg", "TITLE_LOGO": base + "l.png"}})
+    assert card.to_dict() == {
+        "thumb": base + "c._SX640_.jpg", "fanart": base + "h._SX1920_.jpg",
+        "poster": base + "p._SX600_.jpg", "clearlogo": base + "l._SX800_.png"}
+
+    header = catalog.images({
+        "coverImageUrl": base + "p._UY2000_.jpg", "coverImageUrl16x9": base + "w.jpg",
+        "imageUrl": base + "w.jpg", "heroImageUrl": base + "w.jpg"})
+    assert header.thumb == base + "w._SX640_.jpg"
+    assert header.poster == base + "p._SX600_.jpg"
+    assert header.fanart is None
+    assert catalog.images({}) is None

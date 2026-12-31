@@ -98,13 +98,13 @@ class PrimeVodManager(VodManager):
                 return VodItem.create_movie(
                     name, title, _NAME,
                     description=catalog.description(model),
-                    logo_url=catalog.image(model),
+                    images=catalog.images(model),
                     release_year=catalog.year(model.get("releaseYear")),
                 )
             if catalog.kind(model) in catalog.SHOW_TYPES:
                 return VodCategory(
                     name=name, content_id=catalog.SHOW_PREFIX + title, provider=_NAME,
-                    logo_url=catalog.image(model), description=catalog.description(model),
+                    images=catalog.images(model), description=catalog.description(model),
                 )
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(f"prime: skipping malformed title: {exc!r}")
@@ -142,7 +142,7 @@ class PrimeVodManager(VodManager):
                 entries.append(VodItem.create_episode(
                     data.get("title"), episode_id, _NAME, number, episode,
                     description=catalog.description(data),
-                    logo_url=catalog.image(data),
+                    images=catalog.images(data),
                     duration_seconds=int(data.get("runtimeSeconds") or 0) or None,
                     release_year=catalog.year(data.get("releaseDate")),
                     series_title=meta.get("title"),
