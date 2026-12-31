@@ -8,7 +8,7 @@ Parses XMLTV format and converts to Kodi PVR EPG format
 import gzip
 import xml.etree.ElementTree as ET
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from ..models import epg_models
 from ..models.epg_models import EPGEntry
@@ -507,23 +507,43 @@ class EPGParser:
     ) -> List[EPGEntry]:
         """
         Parse EPG data for a specific channel within a time range.
-        Uses streaming parse for performance.
+
+        Same arguments as parse_epg_for_channels(), for one channel.
+        """
+        return self.parse_epg_for_channels(
+            xml_path, [epg_channel_id], start_time, end_time, provider_name
+        )[epg_channel_id]
+
+    def parse_epg_for_channels(
+        self,
+        xml_path: str,
+        epg_channel_ids: Iterable[str],
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
+        provider_name: Optional[str] = None,
+    ) -> Dict[str, List[EPGEntry]]:
+        """
+        Parse EPG data for several channels in one streaming pass over the file.
 
         Args:
             xml_path: Path to XMLTV file (can be .xml or .xml.gz)
-            epg_channel_id: EPG channel ID to filter for
+            epg_channel_ids: EPG channel IDs to filter for
             start_time: Start of time range (Unix timestamp), None for no lower bound
             end_time: End of time range (Unix timestamp), None for no upper bound
             provider_name: Optional provider name for encoding in broadcast_id
 
         Returns:
-            List of EPGEntry objects
+            {epg_channel_id: [EPGEntry, ...]} with a key for every requested ID
         """
-        logger.info(f"Parsing EPG for channel '{epg_channel_id}' from {xml_path}")
+        programmes: Dict[str, List[EPGEntry]] = {cid: [] for cid in epg_channel_ids}
+        # Channels that may still have programmes inside the range
+        pending = set(programmes)
+        if not pending:
+            return programmes
+        logger.info(f"Parsing EPG for {len(pending)} channel(s) from {xml_path}")
 
         # Register provider once at the beginning (if provided)
         if provider_name and hasattr(self, "_provider_registry"):
-            # Check if already registered
             import hashlib
 
             hash_obj = hashlib.sha256(provider_name.encode("utf-8"))
@@ -533,44 +553,31 @@ class EPGParser:
                 self._provider_registry[provider_hash] = provider_name
                 logger.debug(f"Registered provider '{provider_name}' with hash {provider_hash:04x}")
 
-        programmes: List[EPGEntry] = []
-
         try:
             with EPGParser.open_xml_file(xml_path) as xml_file:
                 # Use iterparse for memory-efficient streaming
-                context = ET.iterparse(xml_file, events=("end",))
+                for _event, elem in ET.iterparse(xml_file, events=("end",)):
+                    if elem.tag != "programme":
+                        continue
+                    channel_id = elem.get("channel")
+                    if channel_id in pending:
+                        entry = self.parse_programme(elem, channel_id, provider_name)
+                        if entry:
+                            if end_time is not None and entry.start > end_time:
+                                # A channel's programmes are chronological: it is done
+                                pending.discard(channel_id)
+                            elif start_time is None or entry.end >= start_time:
+                                programmes[channel_id].append(entry)
 
-                for event, elem in context:
-                    if elem.tag == "programme":
-                        # Check if this programme matches our channel
-                        if elem.get("channel") == epg_channel_id:
-                            # Parse the programme WITHOUT calling register_provider again
-                            epg_entry = self.parse_programme(elem, epg_channel_id, provider_name)
+                    # Clear element to free memory
+                    elem.clear()
+                    if not pending:
+                        break
 
-                            if epg_entry:
-                                # Filter by time range using EPGEntry methods
-                                if start_time is not None and epg_entry.end < start_time:
-                                    # Programme ends before requested range
-                                    elem.clear()
-                                    continue
-
-                                if end_time is not None and epg_entry.start > end_time:
-                                    # Programme starts after requested range
-                                    # Since XMLTV is chronological, we can stop here
-                                    elem.clear()
-                                    break
-
-                                programmes.append(epg_entry)
-
-                        # Clear element to free memory
-                        elem.clear()
-
-                logger.info(f"Parsed {len(programmes)} programmes for channel '{epg_channel_id}'")
-                return programmes
+            return programmes
 
         except ET.ParseError as e:
             logger.error(f"XML parse error in EPG file: {e}")
-            return []
         except Exception as e:
             logger.error(f"Error parsing EPG file: {e}")
-            return []
+        return {cid: [] for cid in programmes}

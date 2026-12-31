@@ -261,16 +261,13 @@ class EPGOperations:
         # Fallback: generic EPG manager (XMLTV-backed, no native window throttling needed)
         logger.debug(f"Using generic EPG grid fallback for '{provider_name}'")
         channels = channel_ids or self.epg_manager.get_channel_ids(provider_name)
-        grid: Dict[str, List[EPGEntry]] = {}
-        for cid in channels:
-            entries = self.epg_manager.get_epg_entries(
-                provider_name=provider_name,
-                channel_id=cid,
-                start_time=start_time,
-                end_time=end_time,
-                country=country,
-            ) or []
-            grid[cid] = entries
+        grid = self.epg_manager.get_epg_entries_batch(
+            provider_name=provider_name,
+            channel_ids=channels,
+            start_time=start_time,
+            end_time=end_time,
+            country=country,
+        )
 
         logger.debug(
             f"Grid for '{provider_name}': {len(grid)} channels, "

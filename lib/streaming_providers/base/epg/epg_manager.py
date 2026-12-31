@@ -283,6 +283,54 @@ class EPGManager:
             logger.error(f"EPGManager: Error getting EPG entries: {e}", exc_info=True)
             return []
 
+    def get_epg_entries_batch(
+        self,
+        provider_name: str,
+        channel_ids: List[str],
+        start_time: Optional[Union[datetime, int, float]] = None,
+        end_time: Optional[Union[datetime, int, float]] = None,
+        country: Optional[str] = None,
+    ) -> Dict[str, List[EPGEntry]]:
+        """
+        Like get_epg_entries() for several channels, reading the XMLTV file once.
+
+        Returns a key for every requested channel; unmapped channels and errors
+        give an empty list.
+        """
+        grid: Dict[str, List[EPGEntry]] = {cid: [] for cid in channel_ids}
+        try:
+            mapped = {}
+            for cid in grid:
+                epg_id = self.mapping.get_epg_channel_id(provider_name, cid, country=country)
+                if epg_id:
+                    mapped[cid] = epg_id
+                else:
+                    logger.debug(f"EPGManager: No EPG mapping found for {provider_name}/{cid}")
+            if not mapped:
+                return grid
+
+            xml_path = self.cache.get_or_download(self.epg_url)
+            if not xml_path:
+                logger.error("EPGManager: Failed to get EPG XML file")
+                return grid
+
+            start_ts = self._to_unix_ts(start_time)
+            end_ts = self._to_unix_ts(end_time)
+            if start_ts is None or end_ts is None:
+                default_start, default_end = self._get_default_time_range()
+                start_ts = start_ts if start_ts is not None else default_start
+                end_ts = end_ts if end_ts is not None else default_end
+
+            entries = self.parser.parse_epg_for_channels(
+                xml_path, set(mapped.values()), start_ts, end_ts, provider_name
+            )
+            for cid, epg_id in mapped.items():
+                # Copy: several provider channels can share one EPG channel
+                grid[cid] = list(entries[epg_id])
+        except Exception as e:
+            logger.error(f"EPGManager: Error getting EPG batch: {e}", exc_info=True)
+        return grid
+
     def get_channel_ids(self, provider_name: str) -> List[str]:
         """
         Return all channel IDs that have an EPG mapping for *provider_name*.
