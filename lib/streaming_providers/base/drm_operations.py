@@ -61,6 +61,7 @@ from threading import Lock
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 from .drm import DRMPluginManager
+from .drm.blacklist import DRMBlacklist
 from .models import DRMConfig, DRMSystem
 from .network import HTTPManager
 from .stream_format import (
@@ -219,6 +220,7 @@ class DRMOperations:
     def __init__(self, registry, cache_ttl: int = 3600, cache_max_size: int = 2048):
         self.registry = registry
         self.drm_plugin_manager = DRMPluginManager()
+        self.drm_blacklist = DRMBlacklist()
         self.pssh_cache = TTLCache(ttl_seconds=cache_ttl, max_size=cache_max_size)
         self.drm_config_cache = TTLCache(ttl_seconds=cache_ttl, max_size=cache_max_size)
         self._keyed_locks = _KeyedLocks()
@@ -511,7 +513,18 @@ class DRMOperations:
                 return []  # no solution found — uncached by policy, self-heals
 
         # -- 4. PSSH resolution for the system-specific phase --------------------
-        if pssh_list is None and self.drm_plugin_manager.has_system_specific_plugins():
+        plugins_blocked = self.drm_blacklist.is_blocked(provider_name)
+        if plugins_blocked:
+            logger.debug(
+                f"DRMOperations: '{provider_name}' is DRM-blacklisted, "
+                f"skipping system-specific plugins"
+            )
+
+        if (
+            not plugins_blocked
+            and pssh_list is None
+            and self.drm_plugin_manager.has_system_specific_plugins()
+        ):
             if self._needs_pssh_extraction(provider_configs):
                 pssh_list = self._resolve_pssh_data(ctx, base_cache_key, pipeline_kwargs)
 
@@ -520,7 +533,7 @@ class DRMOperations:
         sorted_systems = sorted(
             {c.system for c in provider_configs},
             key=lambda s: min(c.priority for c in provider_configs if c.system == s),
-        )
+        ) if not plugins_blocked else []
         remaining = list(provider_configs)
 
         for drm_system in sorted_systems:
