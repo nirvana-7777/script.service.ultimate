@@ -235,3 +235,17 @@ def test_images_fill_roles():
     assert header.poster == base + "p._SX600_.jpg"
     assert header.fanart is None
     assert catalog.images({}) is None
+
+
+def test_credits_map_to_person_data():
+    url = "http://ecx.images-amazon.com/images/M/abc@._V1_.jpg"
+    people = catalog.credits({"related": {"contributors": {
+        "cast": [{"id": "/name/nm1423955/", "name": "Lucy Hale", "image": {"url": url}},
+                 {"id": "/name/nm1423955/", "name": "Lucy Hale"},
+                 {"id": "/name/nm1/", "name": ""}],
+        "directors": [{"id": "/name/nm0513598/", "name": "David Lipper"}]}}})
+    assert [p.to_dict() for p in people["cast_details"]] == [{
+        "id": "nm1423955", "name": "Lucy Hale",
+        "image": "http://ecx.images-amazon.com/images/M/abc@._SX300_.jpg"}]
+    assert people["directors_details"][0].image is None
+    assert catalog.credits({}) == {}

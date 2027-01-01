@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from ...base.models.epg_models import PersonData
 from ...base.models.images import ImageSet
 
 PageRef = Tuple[str, str, str]          # pageType, pageId, serviceToken
@@ -148,6 +149,29 @@ def header(resource: Dict[str, Any]) -> Dict[str, Any]:
 def seasons(resource: Dict[str, Any]) -> List[Dict[str, Any]]:
     data = (resource.get("header") or {}).get("seasonSelectorData") or {}
     return [s for s in data.get("seasons") or [] if s.get("titleId")]
+
+
+def credits(resource: Dict[str, Any]) -> Dict[str, List[PersonData]]:
+    """
+    Cast and crew of a detail response as VodItem "<bucket>_details" kwargs.
+    Prime sends IMDb ids ("/name/nm123/") and no character names.
+    """
+    contributors = (resource.get("related") or {}).get("contributors") or {}
+    result: Dict[str, List[PersonData]] = {}
+    for bucket in ("cast", "directors", "writers", "producers"):
+        persons: Dict[str, PersonData] = {}
+        for raw in contributors.get(bucket) or []:
+            if not isinstance(raw, dict):
+                continue
+            person_id = str(raw.get("id") or "").strip("/").split("/")[-1]
+            name = str(raw.get("name") or "").strip()
+            if person_id and name:
+                image = (raw.get("image") or {}).get("url")
+                persons.setdefault(person_id, PersonData(
+                    id=person_id, name=name, image=sized(image, 300)))
+        if persons:
+            result[f"{bucket}_details"] = list(persons.values())
+    return result
 
 
 def is_blocked_event(resource: Dict[str, Any]) -> bool:

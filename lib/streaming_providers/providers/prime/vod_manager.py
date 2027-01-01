@@ -55,6 +55,8 @@ class PrimeVodManager(VodManager):
         if node.startswith(catalog.SEASON_PREFIX):
             title = node[len(catalog.SEASON_PREFIX):]
             return self._episodes(title, self._api.detail(title))
+        if catalog.is_playable_id(node):
+            return self._single(node)
         raise BadRequestError(f"prime: unknown node {node!r}")
 
     def _listing(self, ref: catalog.PageRef, cursor: Optional[str],
@@ -151,6 +153,34 @@ class PrimeVodManager(VodManager):
                 logger.warning(f"prime: skipping malformed episode: {exc!r}")
         entries.sort(key=lambda e: e.episode_number)
         return VodPage(entries=entries, total=len(entries))
+
+    def _single(self, title: str) -> VodPage:
+        """Detail view of one movie or episode, with cast and crew."""
+        resource = self._api.detail(title)
+        people = catalog.credits(resource)
+        # an episode id may answer with its whole season
+        episode = next((e for e in self._episodes(title, resource).entries
+                        if e.content_id == title), None)
+        if episode is not None:
+            for field, persons in people.items():
+                setattr(episode, field, persons)
+            episode.cast = [p.name for p in people.get("cast_details", [])] or None
+            episode.director = ", ".join(
+                p.name for p in people.get("directors_details", [])) or None
+            return VodPage(entries=[episode], total=1)
+
+        meta = catalog.header(resource)
+        if not meta.get("title"):
+            return VodPage(entries=[], total=0)
+        item = VodItem.create_movie(
+            meta["title"], title, _NAME,
+            description=catalog.description(meta),
+            images=catalog.images(meta),
+            duration_seconds=int(meta.get("runtimeSeconds") or 0) or None,
+            release_year=catalog.year(meta.get("releaseDate") or meta.get("releaseYear")),
+            **people,
+        )
+        return VodPage(entries=[item], total=1)
 
     # -- playback --------------------------------------------------------
     def _resolution(self, kw: Dict[str, Any]) -> str:
