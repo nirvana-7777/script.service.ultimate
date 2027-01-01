@@ -1,6 +1,6 @@
 # streaming_providers/providers/prime/provider.py
 """
-Amazon Prime Video (DE marketplace): movies, series, live events.
+Amazon Prime Video (DE marketplace): live TV, movies, series, live events.
 
 Sign-in by device code, or token import. Widevine only. A ProxyConfig
 does NOT apply to the license / manifest / segment requests of the player.
@@ -20,9 +20,12 @@ from ...base.models.proxy_models import ProxyConfig
 from ...base.settings.resolution import normalize_resolution
 from .api import PrimeApi
 from .auth import PrimeAuth, SessionTokenStore
+from .channel_manager import PrimeChannelManager
+from .epg_manager import PrimeEpgManager
 from .constants import PrimeConfig, PrimeDefaults
 from .events import PrimeEvents
 from .registration import PrimeRegistration
+from .stations import PrimeStations
 from .vod_manager import PrimeVodManager
 
 __all__ = ["PrimeProvider"]
@@ -69,7 +72,21 @@ class PrimeProvider(ManagedProvider):
         self._link_lock = threading.Lock()
         self._manifest_cache: Dict = {}
         self._events = PrimeEvents(self._api)
+        self._stations = PrimeStations(self._api)
         self._init_managers()
+
+    def _build_channels(self):
+        return PrimeChannelManager(
+            http_manager=self.http_manager, auth=self.auth, country=self.country,
+            config=self.provider_config, api=self._api, stations=self._stations,
+            manifest_cache=self._manifest_cache,
+        )
+
+    def _build_epg(self):
+        return PrimeEpgManager(
+            http_manager=self.http_manager, auth=self.auth, country=self.country,
+            config=self.provider_config, stations=self._stations,
+        )
 
     def _build_vod(self):
         return PrimeVodManager(
@@ -132,6 +149,7 @@ class PrimeProvider(ManagedProvider):
     def _clear_caches(self) -> None:
         self._manifest_cache.clear()
         self._events.clear_cache()
+        self._stations.clear_cache()
 
     # -- auth status for the config page -------------------------------------
     def _calculate_auth_state(self, context):

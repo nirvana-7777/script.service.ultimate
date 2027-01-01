@@ -83,7 +83,8 @@ class PrimeApi:
         )
 
     # -- playback --------------------------------------------------------
-    def resources_url(self, asin: str, desired: str, resolution: str) -> str:
+    def resources_url(self, asin: str, desired: str, resolution: str,
+                      material: str = "Feature") -> str:
         params = {
             "asin": asin,
             "deviceTypeID": PrimeDefaults.DEVICE_TYPE,
@@ -101,7 +102,7 @@ class PrimeApi:
             "deviceBitrateAdaptationsOverride": "CVBR,CBR",
             "audioTrackId": "all",
             "languageFeature": "MLFv2",
-            "videoMaterialType": "Feature",
+            "videoMaterialType": material,
             "desiredResources": desired,
             "supportedDRMKeyScheme": "DUAL_KEY",
         }
@@ -112,8 +113,9 @@ class PrimeApi:
         params["deviceVideoQualityOverride"] = resolution
         return f"{PrimeDefaults.ATV_URL}{PrimeDefaults.PATH_RESOURCES}?{urlencode(params)}"
 
-    def manifest_url(self, asin: str, resolution: str) -> str:
-        data = self._get(self.resources_url(asin, "PlaybackUrls", resolution), operation="manifest")
+    def manifest_url(self, asin: str, resolution: str, material: str = "Feature") -> str:
+        data = self._get(self.resources_url(asin, "PlaybackUrls", resolution, material),
+                         operation="manifest")
         error = data.get("error") or (data.get("errorsByResource") or {}).get("PlaybackUrls")
         if error:
             code = str(error.get("errorCode") or error.get("type") or "") if isinstance(error, dict) else ""

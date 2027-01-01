@@ -1,7 +1,7 @@
 # Prime Video provider (`prime`, DE)
 
-Movies, series and live events of your own Prime account. `_template_v2` based.
-No linear channels, search, EPG, catchup, bookmarks or favorites.
+Live TV with programme guide, movies, series and live events of your own Prime account. `_template_v2` based.
+No search, catchup, bookmarks or favorites.
 
 This uses the undocumented API of the Android TV app. It is not supported by
 Amazon, can break at any time, and may violate Amazon's terms of use: the account
@@ -58,6 +58,12 @@ The API is unauthenticated: keep it on a trusted LAN, and delete copies of
 * A proxy configured in the backend does not apply to the player's requests.
 * The User-Agent is the registered device's (exception to template §10).
 
+## Live TV
+
+Channels and guide come from the app's Live-TV page (cached 10 minutes; the
+guide reaches only a few hours ahead). Only channels marked as included or free
+are listed. Channel ids are `station_<id>`.
+
 ## Catalogue
 
 `Filme` / `Serien` -> categories and titles, paged by Amazon (`size` is ignored).
@@ -72,8 +78,10 @@ or purchase are dropped by a German keyword heuristic (can hide or keep wrongly)
 
 ## Not yet verified against the live service
 
-* Nothing here has been run against Amazon; the tests use fake responses built
-  from the script's field names.
+* The tests use fake responses, not a live Amazon service.
+* Live TV playback and its Widevine license on a device. Confirmed so far: the
+  channel page and DASH manifest URLs (2027-01-01).
+* Paging of the Live-TV page.
 * Category label field (fallback: `Kategorie N`).
 * Error codes for "not included" (`NoRights` / `NotEntitled`).
 * License request (`widevine2Challenge={CHA-B64U}`, `req_headers` encoding) on a

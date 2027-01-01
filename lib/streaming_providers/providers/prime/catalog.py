@@ -16,6 +16,7 @@ SERIES_ID = "tvshows"
 SHOW_PREFIX = "series_"
 SEASON_PREFIX = "season_"
 CATEGORY_PREFIX = "cat_"
+STATION_PREFIX = "station_"        # linear channels
 SHOW_TYPES = ("SEASON", "TV_SHOW", "SHOW")
 
 _BLOCK_MARKERS = (
@@ -39,7 +40,7 @@ def decode_ref(value: str) -> Optional[PageRef]:
 
 def is_playable_id(content_id: str) -> bool:
     return bool(content_id) and content_id not in (MOVIES_ID, SERIES_ID) and not (
-        content_id.startswith((SHOW_PREFIX, SEASON_PREFIX, CATEGORY_PREFIX))
+        content_id.startswith((SHOW_PREFIX, SEASON_PREFIX, CATEGORY_PREFIX, STATION_PREFIX))
     )
 
 
@@ -65,6 +66,16 @@ def included(model: Dict[str, Any]) -> bool:
     if isinstance(cues, dict) and cues.get("entitlementType"):
         return cues["entitlementType"] == "Entitled"
     return model.get("showPrimeEmblem") is True or model.get("imageNeedsPrimeSash") is True
+
+
+def stations(resource: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
+    """linearStationCard models that the account may watch."""
+    for model in models(resource):
+        if not model.get("stationId") or not model.get("stationTitle"):
+            continue
+        slot = (model.get("messagePresentation") or {}).get("entitlementMessageSlot") or []
+        if any(m.get("imageId") == "ENTITLED_ICON" for m in slot if isinstance(m, dict)):
+            yield model
 
 
 def next_page(resource: Dict[str, Any]) -> Optional[PageRef]:

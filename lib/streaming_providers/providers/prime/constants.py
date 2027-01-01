@@ -54,6 +54,8 @@ class PrimeDefaults:
     MAX_EVENT_PAGES = 20          # per landing stream
     MAX_EVENTS = 200
     WORKERS = 6
+    STATIONS_CACHE_TTL = 600.0    # the schedule only reaches a few hours ahead
+    MAX_STATION_PAGES = 20
 
 
 class PrimeConfig:

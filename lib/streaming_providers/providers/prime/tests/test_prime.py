@@ -249,3 +249,46 @@ def test_credits_map_to_person_data():
         "image": "http://ecx.images-amazon.com/images/M/abc@._SX300_.jpg"}]
     assert people["directors_details"][0].image is None
     assert catalog.credits({}) == {}
+
+
+def _station(sid, title, icon="ENTITLED_ICON", schedule=()):
+    return {"model": {
+        "stationId": sid, "stationTitle": title, "stationImageUrl": "https://logo/x.png",
+        "messagePresentation": {"entitlementMessageSlot": [{"imageId": icon}]},
+        "schedule": list(schedule)}}
+
+
+def _airing(start_ms):
+    return {"startTime": start_ms, "endTime": start_ms + 900000,
+            "airingAttributes": ["LIVE", "NOW"],
+            "titleModel": {"id": "p1", "title": "20 Uhr", "seriesTitle": "Tagesschau",
+                           "contentType": "EPISODE", "regulatoryRating": "0"}}
+
+
+def test_live_tv(env):
+    provider, http, _ = signed_in(env)
+    first, later = _airing(1798830000000), _airing(1798830900000)
+    http.routes["landing"] = {"resource": {"collections": [
+        {"collectionItemList": [_station("s1", "Das Erste ", schedule=[later])]},
+        {"collectionItemList": [_station("s1", "Das Erste ", schedule=[first, later]),
+                                _station("s2", "Add-on", icon="OTHER")]},
+    ]}}
+    channels = provider.get_channels()
+    assert [(c.name, c.content_id) for c in channels] == [("Das Erste", "station_s1")]
+    entries = provider.get_epg("station_s1")
+    assert [e.start for e in entries] == [1798830000, 1798830900]
+    assert (entries[0].title, entries[0].episode_name) == ("Tagesschau", "20 Uhr")
+    assert list(provider.get_epg_grid()) == ["station_s1"]
+
+    http.routes["GetPlaybackResources"] = MANIFEST
+    assert provider.get_manifest(content_id="station_s1") == "https://cdn/x.mpd"
+    query = parse_qs(urlsplit(http.calls[-1][1]).query)
+    assert query["asin"] == ["s1"] and query["videoMaterialType"] == ["LiveStreaming"]
+    license_url = provider.get_drm(content_id="station_s1")[0].license.server_url
+    assert "videoMaterialType=LiveStreaming" in license_url and "asin=s1" in license_url
+    assert "Authorization" not in provider.get_manifest_headers("station_s1")
+
+
+def test_live_tv_signed_out(env):
+    assert env[0].get_channels() == []
+    assert env[1].calls == []
