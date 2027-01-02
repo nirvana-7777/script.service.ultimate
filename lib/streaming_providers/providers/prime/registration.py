@@ -215,6 +215,7 @@ class PrimeRegistration:
         return {
             "device_id": device_id,
             "refresh_token": data["refresh_token"],
+            "parent_refresh_token": success["tokens"]["bearer"]["refresh_token"],
             "access_token": data["access_token"],
             "expires_at": time.time() + float(data.get("expires_in") or 3600),
         }
