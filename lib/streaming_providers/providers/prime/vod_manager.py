@@ -189,6 +189,13 @@ class PrimeVodManager(VodManager):
             return "SD"
         return self.config.resolution
 
+    @staticmethod
+    def _playback_target(content_id: str) -> Tuple[str, str]:
+        """(asin, videoMaterialType): Amazon rejects "Feature" for a running event."""
+        if content_id.startswith(catalog.EVENT_PREFIX):
+            return content_id[len(catalog.EVENT_PREFIX):], "LiveStreaming"
+        return content_id, "Feature"
+
     def get_vod_manifest(self, content_id: str, **kw: Any) -> Optional[str]:
         if not self.handles_content_id(content_id):
             return None
@@ -196,7 +203,8 @@ class PrimeVodManager(VodManager):
         cached = self._manifest_cache.get(key)
         if cached and time.time() - cached[1] < PrimeDefaults.MANIFEST_CACHE_TTL:
             return cached[0]
-        url = self._api.manifest_url(*key)
+        asin, material = self._playback_target(content_id)
+        url = self._api.manifest_url(asin, key[1], material)
         self._manifest_cache[key] = (url, time.time())
         return url
 
@@ -207,5 +215,7 @@ class PrimeVodManager(VodManager):
         if not self.handles_content_id(content_id):
             return []
         token = self.auth.get_access_token()
-        license_url = self._api.resources_url(content_id, "Widevine2License", self._resolution(kw))
+        asin, material = self._playback_target(content_id)
+        license_url = self._api.resources_url(
+            asin, "Widevine2License", self._resolution(kw), material)
         return [build_widevine(self.config, token, license_url)]

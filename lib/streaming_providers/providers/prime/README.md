@@ -72,9 +72,11 @@ the source script, which fetched details for every title.
 
 ## Events
 
-Sports page, one details request per event, cached 15 minutes, at most 200. The
-first call is slow and also slows `/api/events`. Events needing an add-on channel
-or purchase are dropped by a German keyword heuristic (can hide or keep wrongly).
+Sports page, cached 15 minutes, at most 200. Name, start, end and entitlement
+come from the event card (no details requests); events with
+`isEntitled: false` and free-with-ads offers of third parties are left out.
+Event ids are `event_<id>` and are played with `videoMaterialType=LiveStreaming`
+(`Feature` is rejected). The Widevine license for live events is not verified.
 
 ## Not yet verified against the live service
 

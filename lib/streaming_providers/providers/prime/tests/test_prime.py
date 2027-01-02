@@ -145,14 +145,35 @@ def test_browse_paging_and_filter(env):
     assert again["next_cursor"] is None
 
 
-def test_events(env):
+def _event_card(title_id, entitled, benefit="PRIME_SUBSCRIPTION"):
+    return {"model": {
+        "contentType": "LIVE_EVENT", "id": title_id, "title": title_id,
+        "cardDecoration": {
+            "entitlement": {"isEntitled": entitled, "benefitType": benefit},
+            "beardItems": [{"type": "DYNAMIC_LIVE", "data": {
+                "liveState": "UPCOMING", "startTime": 1799433000000,
+                "endTime": 1799448300000}}]}}}
+
+
+def test_events_come_from_the_cards(env):
     provider, http, _ = signed_in(env)
     http.routes["landing"] = {"resource": {"collections": [{"collectionItemList": [
-        {"model": {"contentType": "LIVE_EVENT", "titleId": "e1", "title": "Match"}}]}]}}
-    http.routes["detail"] = {"resource": {"header": {"metadata": {
-        "liveEventMetadata": {"startTime": 1800000000000, "endTime": 1800003600000}}}}}
+        _event_card("e1", True), _event_card("e2", False),
+        _event_card("e3", True, "THIRD_PARTY_SUBSCRIPTION_FREE_WITH_ADS"), _event_card("e1", True)]}]}}
     events = provider.get_events()
-    assert events[0].content_id == "e1" and events[0].start_time.year == 2027
+    assert [e.content_id for e in events] == ["event_e1"]
+    assert events[0].start_time.year == 2027 and events[0].end_time > events[0].start_time
+    assert not [c for c in http.calls if "detail" in c[1]]
+
+
+def test_event_playback_is_live(env):
+    provider, http, _ = signed_in(env)
+    http.routes["GetPlaybackResources"] = MANIFEST
+    assert provider.get_manifest(content_id="event_e1") == "https://cdn/x.mpd"
+    license_url = provider.get_drm(content_id="event_e1")[0].license.server_url
+    for url in (http.calls[-1][1], license_url):
+        query = parse_qs(urlsplit(url).query)
+        assert query["asin"] == ["e1"] and query["videoMaterialType"] == ["LiveStreaming"]
 
 
 def test_logout_clears(env):

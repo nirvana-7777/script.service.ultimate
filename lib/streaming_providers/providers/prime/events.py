@@ -3,7 +3,6 @@
 
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -51,8 +50,7 @@ class PrimeEvents:
 
         def collect(resource):
             for model in catalog.models(resource):
-                kind = catalog.kind(model)
-                if "EVENT" in kind or "LIVE" in kind or model.get("liveEventMetadata"):
+                if catalog.kind(model) == "LIVE_EVENT":
                     title = catalog.title_id(model)
                     if title:
                         found.setdefault(title, model)
@@ -78,37 +76,28 @@ class PrimeEvents:
                 ref = catalog.next_page(resource)
         return list(found.items())[: PrimeDefaults.MAX_EVENTS]
 
-    def _event(self, card) -> Optional[Event]:
+    @staticmethod
+    def _event(card) -> Optional[Event]:
         title, model = card
-        try:
-            resource = self._api.detail(title)
-        except (AuthError, RateLimitError):
-            raise
-        except ProviderError as exc:
-            logger.warning(f"prime: event skipped: {exc}")
+        if not catalog.entitled(model):
             return None
-        if catalog.is_blocked_event(resource):
-            return None
+        times = catalog.event_times(model)
         try:
-            meta = catalog.header(resource)
-            live = meta.get("liveEventMetadata") or {}
-            art = catalog.images(meta) or catalog.images(model)
+            art = catalog.images(model)
             return Event(
-                name=meta.get("title") or model.get("title") or title,
-                content_id=title,
+                name=model.get("title") or title,
+                content_id=catalog.EVENT_PREFIX + title,
                 provider=PrimeDefaults.PROVIDER_NAME,
-                description=catalog.description(meta) or catalog.description(model),
+                description=catalog.description(model),
                 logo_url=(art.thumb if art else None),
-                start_time=_timestamp(live.get("startTime")),
-                end_time=_timestamp(live.get("endTime")),
+                start_time=_timestamp(times.get("startTime")),
+                end_time=_timestamp(times.get("endTime")),
             )
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(f"prime: skipping malformed event: {exc!r}")
             return None
 
     def _load(self) -> List[Event]:
-        cards = self._cards()
-        with ThreadPoolExecutor(max_workers=PrimeDefaults.WORKERS) as pool:
-            events = [e for e in pool.map(self._event, cards) if e]
+        events = [e for e in map(self._event, self._cards()) if e]
         far = datetime.max.replace(tzinfo=timezone.utc)
         return sorted(events, key=lambda e: e.start_time or far)

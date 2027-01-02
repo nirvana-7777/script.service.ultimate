@@ -17,12 +17,8 @@ SHOW_PREFIX = "series_"
 SEASON_PREFIX = "season_"
 CATEGORY_PREFIX = "cat_"
 STATION_PREFIX = "station_"        # linear channels
+EVENT_PREFIX = "event_"            # live events
 SHOW_TYPES = ("SEASON", "TV_SHOW", "SHOW")
-
-_BLOCK_MARKERS = (
-    "wow", "dazn", "rtl+", "hbo max", "nba league pass", "apple tv", "eurosport",
-    "pay-per-view", "buchen", "gratiszeitraum", "leihen", "kaufen", "\u20ac",
-)
 
 
 def encode_ref(ref: PageRef) -> str:
@@ -66,6 +62,22 @@ def included(model: Dict[str, Any]) -> bool:
     if isinstance(cues, dict) and cues.get("entitlementType"):
         return cues["entitlementType"] == "Entitled"
     return model.get("showPrimeEmblem") is True or model.get("imageNeedsPrimeSash") is True
+
+
+def entitled(model: Dict[str, Any]) -> bool:
+    entitlement = (model.get("cardDecoration") or {}).get("entitlement") or {}
+    # free-with-ads offers of third parties are watchable but not wanted
+    return (entitlement.get("isEntitled") is True
+            and not str(entitlement.get("benefitType") or "").endswith("FREE_WITH_ADS"))
+
+
+def event_times(model: Dict[str, Any]) -> Dict[str, Any]:
+    """The card badge that carries startTime, endTime and liveState."""
+    for item in (model.get("cardDecoration") or {}).get("beardItems") or []:
+        data = item.get("data") if isinstance(item, dict) else None
+        if isinstance(data, dict) and data.get("startTime"):
+            return data
+    return {}
 
 
 def stations(resource: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
@@ -183,23 +195,3 @@ def credits(resource: Dict[str, Any]) -> Dict[str, List[PersonData]]:
         if persons:
             result[f"{bucket}_details"] = list(persons.values())
     return result
-
-
-def is_blocked_event(resource: Dict[str, Any]) -> bool:
-    """Heuristic from the source script: needs an add-on channel or a purchase."""
-    texts: List[str] = []
-
-    def walk(node: Any) -> None:
-        if isinstance(node, dict):
-            message = node.get("message")
-            if isinstance(message, dict) and message.get("text"):
-                texts.append(str(message["text"]))
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-
-    walk(resource)
-    blob = " ".join(texts).lower()
-    return any(marker in blob for marker in _BLOCK_MARKERS)
